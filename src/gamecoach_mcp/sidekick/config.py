@@ -1,0 +1,93 @@
+"""Sidekick configuration, loaded from a TOML file. Every field has a default."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field, fields, is_dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass
+class CaptureConfig:
+    window_title: str | None = None
+    """Substring of the game window's title (case-insensitive). None = primary monitor."""
+    fps: float = 4.0
+    max_width: int = 768
+    jpeg_quality: int = 70
+    buffer_seconds: float = 60.0
+
+
+@dataclass
+class TriggerConfig:
+    scene_change_threshold: float = 0.25
+    """Mean abs thumbnail difference (0..1) between consecutive frames that counts as a scene change."""
+    action_threshold: float = 0.06
+    """Per-frame motion (0..1) that counts as 'action'."""
+    action_seconds: float = 3.0
+    """How long motion must stay above action_threshold to fire."""
+    heartbeat_seconds: float = 45.0
+    min_gap_seconds: float = 8.0
+    max_lines_per_hour: int = 240
+
+
+@dataclass
+class ModelConfig:
+    provider: str = "anthropic"
+    model: str | None = None
+    """None = the provider's default (anthropic: claude-opus-5-5)."""
+    effort: str | None = "low"
+    max_output_tokens: int = 2000
+    frames_per_comment: int = 4
+    frame_window_seconds: float = 2.5
+    stale_after_seconds: float = 4.0
+
+
+@dataclass
+class PersonaConfig:
+    name: str = "Sidekick"
+    game: str = ""
+    style: str = (
+        "An upbeat, witty co-op buddy watching over the player's shoulder. Reacts to what just "
+        "happened, hypes good plays, teases bad ones gently, and drops the occasional tip."
+    )
+    max_words: int = 15
+
+
+@dataclass
+class OutputConfig:
+    voice: bool = True
+    voice_name: str | None = None
+    """Substring of an installed TTS voice name. None = system default."""
+    voice_rate: int = 190
+    overlay: bool = False
+    overlay_seconds: float = 6.0
+    log_file: str | None = None
+
+
+@dataclass
+class SidekickConfig:
+    capture: CaptureConfig = field(default_factory=CaptureConfig)
+    trigger: TriggerConfig = field(default_factory=TriggerConfig)
+    model: ModelConfig = field(default_factory=ModelConfig)
+    persona: PersonaConfig = field(default_factory=PersonaConfig)
+    output: OutputConfig = field(default_factory=OutputConfig)
+
+
+def _build(cls: type, data: dict[str, Any]) -> Any:
+    known = {f.name: f for f in fields(cls)}
+    unknown = set(data) - set(known)
+    if unknown:
+        raise ValueError(f"unknown {cls.__name__} keys: {sorted(unknown)}")
+    kwargs = {}
+    for name, value in data.items():
+        default = known[name].default_factory() if callable(known[name].default_factory) else None
+        kwargs[name] = _build(type(default), value) if is_dataclass(default) else value
+    return cls(**kwargs)
+
+
+def load_config(path: str | Path | None) -> SidekickConfig:
+    if path is None:
+        return SidekickConfig()
+    with open(path, "rb") as f:
+        return _build(SidekickConfig, tomllib.load(f))
