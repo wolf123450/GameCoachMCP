@@ -140,3 +140,15 @@ async def test_repeated_hotkey_presses_merge():
         assert session.stats["asks_merged"] == 2
     finally:
         await session.stop()
+
+
+def test_vk_codes():
+    assert vk_code("F10") == 0x79
+    assert vk_code("mouse5") == 0x06
+    assert vk_code("Num 3") == 0x63
+    assert vk_code("g") == ord("G")
+    assert vk_code("`") == vk_code("backtick") == 0xC0
+    import pytest
+
+    with pytest.raises(ValueError):
+        vk_code("Hyper")

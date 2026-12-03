@@ -30,7 +30,8 @@ overlay = false                     # on-screen captions; needs a borderless/win
 
 [voice_input]                       # push-to-talk; needs: pip install -e ".[voice]"
 enabled = false
-push_to_talk = "F10"                # hold while you talk, release to send
+push_to_talk = "F10"                # hold while you talk; Mouse4/Mouse5 work too. The game
+                                    # also sees the key, so pick one it doesn't use
 # mic = "Headset"                   # part of the mic's name; omit for the default mic
 model = "base.en"                   # tiny.en (fastest) .. small.en (most accurate)
 device = "cpu"                      # or "cuda" if you have the CUDA 12 + cuDNN 9 libraries

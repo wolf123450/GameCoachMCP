@@ -1,4 +1,4 @@
-"""Voice output: Windows SAPI5 text-to-speech via pyttsx3, in a dedicated thread.
+"""Voice output: Windows SAPI5 text-to-speech (pyttsx3 elsewhere), in a dedicated thread.
 
 pyttsx3 engines are not thread-safe and ``runAndWait`` blocks, so one worker thread owns the
 engine (and its COM apartment) for its whole life. ``say`` only hands text to that thread.
@@ -37,8 +37,74 @@ def _co_uninitialize() -> None:
         log.exception("CoUninitialize failed")
 
 
+class _Voice:
+    def __init__(self, token: Any) -> None:
+        self.token = token
+        self.id = str(token.Id)
+        self.name = str(token.GetDescription())
+
+
+class _SapiEngine:
+    """The slice of the pyttsx3 engine API that Speaker uses, driving SAPI's SpVoice directly.
+
+    pyttsx3 2.99's SAPI5 driver speaks only the first line: every later runAndWait returns at
+    once in silence. Talking to SpVoice ourselves (synchronous Speak) avoids that."""
+
+    def __init__(self) -> None:
+        import comtypes.client
+
+        self._tts = comtypes.client.CreateObject("SAPI.SpVoice")
+        self._queue: list[str] = []
+
+    def getProperty(self, name: str) -> Any:
+        if name == "voices":
+            tokens = self._tts.GetVoices()
+            return [_Voice(tokens.Item(i)) for i in range(tokens.Count)]
+        if name == "voice":
+            return str(self._tts.Voice.Id)
+        if name == "rate":
+            return self._tts.Rate
+        raise KeyError(name)
+
+    def setProperty(self, name: str, value: Any) -> None:
+        if name == "rate":
+            self._tts.Rate = _sapi_rate(value)
+        elif name == "voice":
+            tokens = self._tts.GetVoices()
+            for i in range(tokens.Count):
+                if str(tokens.Item(i).Id) == value:
+                    self._tts.Voice = tokens.Item(i)
+                    return
+            raise ValueError(f"unknown voice id {value!r}")
+        else:
+            raise KeyError(name)
+
+    def say(self, text: str) -> None:
+        self._queue.append(text)
+
+    def runAndWait(self) -> None:
+        queue, self._queue = self._queue, []
+        for text in queue:
+            self._tts.Speak(text, 0)  # 0 = synchronous: returns when the line has been spoken
+
+    def endLoop(self) -> None:
+        self._queue = []
+
+    def stop(self) -> None:
+        self._queue = []
+
+
+def _sapi_rate(wpm: float) -> int:
+    """Words per minute -> SAPI rate (-10..10; 0 is ~200 wpm, +10 is 3x, -10 is a third)."""
+    import math
+
+    return max(-10, min(10, round(10 * math.log(max(wpm, 1) / 200) / math.log(3))))
+
+
 def _create_engine() -> Any:
-    """Create a fresh (uncached) pyttsx3 engine in the calling thread."""
+    """Create a fresh TTS engine in the calling thread (SAPI directly on Windows)."""
+    if sys.platform == "win32":
+        return _SapiEngine()
     import pyttsx3
 
     # pyttsx3.init() shares one cached engine per driver across threads; build our own instead.

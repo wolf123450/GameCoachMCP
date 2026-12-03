@@ -168,7 +168,7 @@ class VoiceInput:
         self.on_start = on_start
         self.transcriber = transcriber or WhisperTranscriber(cfg)
         self.recorder = recorder or MicRecorder(cfg)
-        self.status = "voice input off"
+        self.status = "voice input starting"
         self._busy = False
         self._loop: asyncio.AbstractEventLoop | None = None
 

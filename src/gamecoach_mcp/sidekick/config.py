@@ -73,7 +73,8 @@ class VoiceInputConfig:
 
     enabled: bool = False
     push_to_talk: str = "F10"
-    """Key (F1..F12) to hold while speaking."""
+    """Key to hold while speaking: F1..F24, a letter, Mouse4/Mouse5, ... (see hotkey.py). The
+    game sees the key too, so pick one it doesn't use."""
     mic: str | None = None
     """Substring of the input device name. None = the system default microphone."""
     model: str = "base.en"

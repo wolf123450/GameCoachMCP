@@ -166,3 +166,11 @@ def test_close_stops_thread_and_ignores_later_says(engine):
 
 def test_list_voices(engine):
     assert speaker.list_voices() == ["Microsoft David Desktop", "Microsoft Zira Desktop"]
+
+
+def test_sapi_rate_mapping():
+    assert speaker._sapi_rate(200) == 0
+    assert speaker._sapi_rate(600) == 10
+    assert speaker._sapi_rate(10_000) == 10
+    assert speaker._sapi_rate(190) == 0
+    assert speaker._sapi_rate(66) == -10
