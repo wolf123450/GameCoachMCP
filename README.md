@@ -98,7 +98,7 @@ pip install -e ".[tts]"
 
 It's picked up automatically (`[output] tts = "auto"`). The first run downloads the model to
 `models/kokoro` (about 340 MB; set `kokoro_model = "kokoro-v1.0.int8.onnx"` for a 115 MB
-download). Choose a voice with `voice_name`, e.g. `af_heart` (default), `am_michael` or
+download). Choose a voice with `voice_name`, e.g. `bm_fable` (default), `af_heart` or
 `bf_emma`; `gamecoach-sidekick --list-voices` lists them all. If Kokoro can't start, the
 sidekick falls back to the Windows voice; `tts = "system"` always uses it.
 

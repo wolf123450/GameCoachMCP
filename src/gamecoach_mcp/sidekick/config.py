@@ -64,7 +64,7 @@ class OutputConfig:
     (Kokoro when installed, else the system voice)."""
     voice_name: str | None = None
     """Substring of a voice name (see --list-voices). None = the engine's default
-    (Kokoro: af_heart)."""
+    (Kokoro: bm_fable)."""
     voice_rate: int = 190
     """Words per minute, roughly. 190 is Kokoro's natural pace."""
     kokoro_model: str = "kokoro-v1.0.onnx"

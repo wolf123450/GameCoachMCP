@@ -24,7 +24,7 @@ log = logging.getLogger("gamecoach.output")
 
 RELEASE_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 VOICES_FILE = "voices-v1.0.bin"
-DEFAULT_VOICE = "af_heart"
+DEFAULT_VOICE = "bm_fable"
 NATURAL_WPM = 190
 """Speaking rate (words per minute) that maps to Kokoro's natural speed of 1.0."""
 SAMPLE_RATE = 24_000
@@ -94,6 +94,11 @@ def list_voices(settings: KokoroSettings) -> list[str]:
 
 def kokoro_speed(wpm: float) -> float:
     return max(0.5, min(2.0, wpm / NATURAL_WPM))
+
+
+def voice_lang(voice: str) -> str:
+    """How to read English for a voice: British voices (bf_/bm_) get British pronunciation."""
+    return "en-gb" if voice.startswith("b") else "en-us"
 
 
 def split_sentences(text: str) -> list[str]:
@@ -174,7 +179,9 @@ class KokoroEngine:
         return self.interrupt_event is not None and self.interrupt_event.is_set()
 
     def _synth(self, sentence: str) -> np.ndarray:
-        audio, _ = self._kokoro.create(sentence, voice=self._voice, speed=self._speed)
+        audio, _ = self._kokoro.create(
+            sentence, voice=self._voice, speed=self._speed, lang=voice_lang(self._voice)
+        )
         return audio
 
     def _speak(self, text: str) -> bool:

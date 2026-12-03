@@ -13,12 +13,14 @@ from gamecoach_mcp.sidekick import kokoro_tts, speaker
 class FakeKokoro:
     def __init__(self):
         self.calls: list[tuple[str, str, float]] = []
+        self.langs: list[str] = []
 
     def get_voices(self):
         return ["af_heart", "am_michael", "bf_emma"]
 
-    def create(self, text, voice, speed):
+    def create(self, text, voice, speed, lang="en-us"):
         self.calls.append((text, voice, speed))
+        self.langs.append(lang)
         return np.ones(240, dtype=np.float32), kokoro_tts.SAMPLE_RATE
 
 
@@ -83,6 +85,20 @@ def test_voice_and_rate_properties():
     assert eng._kokoro.calls == [("Go.", "am_michael", 1.5)]
     with pytest.raises(ValueError):
         eng.setProperty("voice", "Microsoft Zira")
+
+
+def test_british_voices_get_british_pronunciation():
+    eng = make_engine()
+    eng.setProperty("voice", "bf_emma")
+    eng.say("Brilliant.")
+    eng.setProperty("voice", "am_michael")
+    eng.runAndWait()  # voice is read at speak time
+    eng._voice = "bf_emma"
+    eng.say("Lovely.")
+    eng.runAndWait()
+    assert eng._kokoro.langs == ["en-us", "en-gb"]
+    assert kokoro_tts.voice_lang("bm_fable") == "en-gb"
+    assert kokoro_tts.voice_lang("af_heart") == "en-us"
 
 
 def test_interrupt_cuts_playback_and_skips_rest():
