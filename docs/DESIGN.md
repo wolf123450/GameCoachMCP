@@ -96,11 +96,25 @@ tokens/hour. At current list prices that is roughly **$2/hour on Claude Opus 5.5
 - Frames go only to the configured model provider (Claude by default; OpenAI or Gemini if chosen,
   with OpenAI storage turned off); nothing is written to disk unless a debug flag is set.
 
+## Two brains: API key or Claude subscription
+- **Standalone** (`gamecoach-sidekick`): the program calls a model API itself with the user's key.
+  Fastest; works with Claude, OpenAI or Gemini.
+- **MCP-driven** (Claude Code on a subscription): the MCP server runs capture, trigger and outputs
+  in-process (`LiveSession`), and exposes `start_watching`, `wait_for_moment` (blocks until the
+  trigger fires, returns frames), `say` and `stop_watching`, plus a `sidekick` prompt. The client's
+  model is the brain and loops on those tools. Slower per line (a client turn takes a few seconds),
+  so moments older than ~5 s are skipped and `say` drops lines more than ~15 s late.
+- We do not drive the `claude` CLI or Agent SDK from our program with a subscription login:
+  Anthropic doesn't allow third-party tools to use claude.ai subscription auth. Claude Code using
+  our MCP server is the supported path.
+
 ## Decisions
 - 2026-12-03: Build the live sidekick first.
 - 2026-12-03: Voice output by default; on-screen overlay as an option.
 - 2026-12-03: Model is configurable; Claude Opus 5.5 by default; OpenAI and Gemini supported via adapters.
 - 2026-12-03: Tune first for shooters / action games.
+- 2026-12-03: Support both API keys (standalone, `.env`) and a Claude subscription (Claude Code as
+  the brain over MCP).
 
 ## Open questions
 - Which shooter to test against first (and does it run windowed/borderless)?

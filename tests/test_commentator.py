@@ -208,3 +208,7 @@ async def test_provider_error_propagates():
     c = Commentator(model, PersonaConfig(), ModelConfig())
     with pytest.raises(ProviderError):
         await c.comment(frames_at_fps(0.0, 3.0), "heartbeat")
+
+
+def test_clean_line_strips_label_inside_quotes():
+    assert clean_line('"Sidekick: Nice flick!"', 15, "Sidekick") == "Nice flick!"

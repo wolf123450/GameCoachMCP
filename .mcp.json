@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "gamecoach": {
+      "command": ".venv/Scripts/gamecoach-mcp.exe",
+      "args": []
+    }
+  }
+}

@@ -37,27 +37,60 @@ Add to `claude_desktop_config.json`:
 
 ## Live sidekick
 
-A separate program that watches your game window, decides when something worth reacting to happened
-(scene changes, sustained action, a periodic check-in, or you pressing **F9**), sends a few recent
-frames to a vision model, and speaks a short line out loud.
+The sidekick watches your game window, decides when something worth reacting to happened (scene
+changes, sustained action, a periodic check-in, or you pressing **F9**), looks at a few recent
+frames, and speaks a short line out loud. There are two ways to run its "brain":
+
+| | With your Claude subscription | With an API key |
+| --- | --- | --- |
+| Brain | Claude Code (CLI or the desktop app's Code tab) | The standalone `gamecoach-sidekick` program |
+| Cost | Included in your plan's usage limits | Pay per use, roughly $2/hour on Claude Opus 5.5 |
+| Models | Whatever Claude Code is set to (`/model`) | Claude (default), OpenAI or Gemini |
+| Latency | A few seconds per line | Fastest |
+
+Either way: run the game in **borderless or windowed** mode. Exclusive fullscreen can make
+captures come out black and hide the on-screen captions.
+
+### Option A: Claude Code on your subscription
+
+The MCP server does the capturing, the speak-when logic and the voice; Claude Code looks at the
+frames and decides what to say, looping on the `wait_for_moment` and `say` tools.
+
+1. Register the server with Claude Code. Either open a Claude Code session in this project folder
+   (it picks up [.mcp.json](.mcp.json); approve the `gamecoach` server when asked), or register
+   it for every folder with the `claude` CLI:
+   ```powershell
+   claude mcp add gamecoach --scope user -- C:\path\to\GameCoachMCP\.venv\Scripts\gamecoach-mcp.exe
+   ```
+2. Start a Claude Code session and run the `sidekick` prompt with the window title and game:
+   ```
+   /mcp__gamecoach__sidekick "Counter-Strike" "Counter-Strike 2"
+   ```
+3. Play. Press **F9** to ask for a comment. Tell Claude "stop" when you're done.
+
+Tips: a faster model (`/model`) gives snappier lines. Long sessions use your plan's usage
+limits like any other Claude Code work. Claude Desktop's chat can also connect to the server (see
+Quick start), but long tool loops suit Claude Code better.
+
+### Option B: the standalone program with an API key
 
 ```powershell
-# See which windows can be captured
+copy .env.example .env    # then put your key in .env (never committed)
 gamecoach-sidekick --list-windows
-# Free offline test run: no API calls, lines printed to the console
-gamecoach-sidekick --dry-run --no-voice --window "Counter-Strike"
-# The real thing (needs an Anthropic API key in ANTHROPIC_API_KEY)
+gamecoach-sidekick --dry-run --no-voice --window "Counter-Strike"   # free offline test
 gamecoach-sidekick --window "Counter-Strike"
 ```
 
-- **Models:** Claude Opus 5.5 by default (`--provider anthropic`), or `--provider openai` /
-  `--provider gemini` with `OPENAI_API_KEY` / `GEMINI_API_KEY`. Roughly $2 per hour of play on Opus
-  at the default pace.
-- **Output:** voice by default (Windows' built-in voices, `--list-voices`), plus an optional
-  on-screen caption with `--overlay`. Run the game in **borderless or windowed** mode: exclusive
-  fullscreen can hide the overlay and make captures come out black.
-- **Config:** copy [sidekick.example.toml](sidekick.example.toml) to `sidekick.toml` and run with
-  `--config sidekick.toml` to change the persona, game, thresholds and more.
+- **Keys:** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, from the environment or a
+  `.env` file in the project folder. Choose the provider with `--provider anthropic|openai|gemini`.
+- **Output:** voice by default (`--list-voices`), plus on-screen captions with `--overlay`.
+
+### Settings
+
+Copy [sidekick.example.toml](sidekick.example.toml) to `sidekick.toml` to change the persona,
+game, thresholds, voice and more. The standalone program reads it with `--config sidekick.toml`;
+the MCP server reads `sidekick.toml` from the project folder automatically, or the file named by
+the `GAMECOACH_CONFIG` environment variable.
 
 ## MCP tools
 
@@ -66,6 +99,13 @@ gamecoach-sidekick --window "Counter-Strike"
 | `list_monitors` | Lists the displays available to capture. |
 | `list_windows` | Lists windows that can be captured. |
 | `screenshot` | Captures a monitor, or a window with `window_title`, returned as a JPEG image. |
+| `start_watching` | Starts the live sidekick on a window (or the whole screen). |
+| `wait_for_moment` | Waits for something worth reacting to and returns a few frames. |
+| `say` | Speaks a line to the player (voice and/or caption). |
+| `recent_frames` | Frames from the last few seconds, while watching. |
+| `stop_watching` | Stops the sidekick and reports stats. |
+
+Prompt: `sidekick(window_title, game)` turns the connected model into the live sidekick.
 
 ## Development
 

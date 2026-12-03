@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import time
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, TextIO
 
 if TYPE_CHECKING:
     from gamecoach_mcp.sidekick.config import OutputConfig
@@ -30,17 +31,18 @@ class Output(Protocol):
 
 
 class LogOutput:
-    """Prints "[HH:MM:SS] line" to stdout and optionally appends it to a UTF-8 log file."""
+    """Prints "[HH:MM:SS] line" to stdout (or `stream`) and optionally appends it to a log file."""
 
-    def __init__(self, log_file: str | None = None) -> None:
+    def __init__(self, log_file: str | None = None, stream: TextIO | None = None) -> None:
         self._log_file = log_file
+        self._stream = stream
         self._lock = threading.Lock()
 
     def say(self, text: str) -> None:
         line = f"[{time.strftime('%H:%M:%S')}] {text}"
         with self._lock:
             try:
-                print(line, flush=True)
+                print(line, file=self._stream or sys.stdout, flush=True)
             except Exception:  # e.g. unencodable chars on a legacy console
                 log.exception("could not print line")
             if self._log_file:
@@ -87,9 +89,9 @@ class MultiOutput:
                 log.exception("%s.close failed", type(out).__name__)
 
 
-def build_outputs(cfg: OutputConfig) -> MultiOutput:
+def build_outputs(cfg: OutputConfig, log_stream: TextIO | None = None) -> MultiOutput:
     """LogOutput always; Speaker if cfg.voice; Overlay if cfg.overlay."""
-    outputs: list[Output] = [LogOutput(cfg.log_file)]
+    outputs: list[Output] = [LogOutput(cfg.log_file, stream=log_stream)]
     if cfg.voice:
         from gamecoach_mcp.sidekick.speaker import Speaker
 

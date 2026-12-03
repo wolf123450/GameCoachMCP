@@ -122,7 +122,7 @@ def _strip_decor(s: str, speaker: str) -> str:
     s = s.strip()
     s = _LEADING.sub("", s)
     s = s.replace("**", "").replace("__", "")
-    s = s.strip().strip("*_").strip()
+    s = s.strip().strip("*_").strip().strip(_QUOTES).strip()
     # Drop a label like "Sidekick: " or "Line: " (not arbitrary "Wow: ..." openers).
     m = _LABEL.match(s)
     labels = _LABEL_WORDS | {speaker.strip().lower()}

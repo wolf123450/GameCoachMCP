@@ -68,12 +68,25 @@ class OutputConfig:
 
 
 @dataclass
+class McpConfig:
+    """Settings for running the sidekick through an MCP client such as Claude Code."""
+
+    wait_timeout_seconds: float = 30.0
+    """How long wait_for_moment blocks before reporting that nothing happened."""
+    max_moment_age_seconds: float = 5.0
+    """A moment that waited longer than this for the client is discarded (except hotkey asks)."""
+    say_stale_seconds: float = 15.0
+    """say() drops a line that arrives later than this after its moment."""
+
+
+@dataclass
 class SidekickConfig:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     trigger: TriggerConfig = field(default_factory=TriggerConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     persona: PersonaConfig = field(default_factory=PersonaConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
+    mcp: McpConfig = field(default_factory=McpConfig)
 
 
 def _build(cls: type, data: dict[str, Any]) -> Any:

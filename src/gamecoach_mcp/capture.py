@@ -11,6 +11,7 @@ import contextlib
 import ctypes
 import functools
 import io
+import os
 import sys
 import threading
 import time
@@ -163,11 +164,27 @@ def list_windows() -> list[WindowInfo]:
 
     ctypes.windll.user32.EnumWindows(proc_type(_cb), 0)
     out = []
+    own_pid = os.getpid()
     for hwnd in hwnds:
         info = window_info(hwnd)
-        if info is not None and not _is_cloaked(hwnd):
-            out.append(info)
+        if info is None or _is_cloaked(hwnd) or info.title in IGNORED_TITLES:
+            continue
+        if _window_pid(hwnd) == own_pid:  # e.g. our own caption overlay
+            continue
+        out.append(info)
     return out
+
+
+IGNORED_TITLES = frozenset({"Program Manager", "NVIDIA GeForce Overlay", "GameCoach overlay"})
+"""Desktop/system overlay windows that are never the game."""
+
+
+def _window_pid(hwnd: int) -> int:
+    from ctypes import wintypes
+
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    return int(pid.value)
 
 
 def find_window(title_substring: str) -> WindowInfo | None:
