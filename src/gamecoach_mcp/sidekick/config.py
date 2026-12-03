@@ -59,9 +59,20 @@ class PersonaConfig:
 @dataclass
 class OutputConfig:
     voice: bool = True
+    tts: str = "auto"
+    """kokoro (neural voice; pip install -e ".[tts]"), system (Windows voices), or auto
+    (Kokoro when installed, else the system voice)."""
     voice_name: str | None = None
-    """Substring of an installed TTS voice name. None = system default."""
+    """Substring of a voice name (see --list-voices). None = the engine's default
+    (Kokoro: af_heart)."""
     voice_rate: int = 190
+    """Words per minute, roughly. 190 is Kokoro's natural pace."""
+    kokoro_model: str = "kokoro-v1.0.onnx"
+    """kokoro-v1.0.onnx (best, 310 MB) or kokoro-v1.0.int8.onnx (88 MB, a little rougher)."""
+    kokoro_folder: str = "models/kokoro"
+    """Where the Kokoro files are downloaded to (relative paths are under the repo root)."""
+    kokoro_threads: int = 2
+    """CPU threads Kokoro may use while synthesizing; low so the game keeps its cores."""
     overlay: bool = False
     overlay_seconds: float = 6.0
     log_file: str | None = None

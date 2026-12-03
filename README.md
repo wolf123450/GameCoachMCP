@@ -86,6 +86,22 @@ gamecoach-sidekick --window "Counter-Strike"
   `.env` file in the project folder. Choose the provider with `--provider anthropic|openai|gemini`.
 - **Output:** voice by default (`--list-voices`), plus on-screen captions with `--overlay`.
 
+### A better voice (Kokoro)
+
+Out of the box the sidekick speaks with a Windows voice. For a much more natural one, install
+[Kokoro](https://github.com/thewh1teagle/kokoro-onnx), a small neural TTS model that runs on your
+own CPU:
+
+```powershell
+pip install -e ".[tts]"
+```
+
+It's picked up automatically (`[output] tts = "auto"`). The first run downloads the model to
+`models/kokoro` (about 340 MB; set `kokoro_model = "kokoro-v1.0.int8.onnx"` for a 115 MB
+download). Choose a voice with `voice_name`, e.g. `af_heart` (default), `am_michael` or
+`bf_emma`; `gamecoach-sidekick --list-voices` lists them all. If Kokoro can't start, the
+sidekick falls back to the Windows voice; `tts = "system"` always uses it.
+
 ### Talking to the sidekick
 
 Hold **F10**, say something ("should I push or hold?", "what killed me?"), and let go. A quick

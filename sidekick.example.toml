@@ -26,7 +26,11 @@ max_words = 15
 
 [output]
 voice = true
-# voice_name = "Zira"               # see: gamecoach-sidekick --list-voices
+tts = "auto"                        # kokoro (neural; pip install -e ".[tts]") | system | auto
+# voice_name = "af_heart"           # see: gamecoach-sidekick --list-voices
+# voice_rate = 190                  # words per minute, roughly
+# kokoro_model = "kokoro-v1.0.int8.onnx"   # smaller download than the default
+# kokoro_threads = 2                # CPU threads for speech; low so the game keeps its cores
 overlay = false                     # on-screen captions; needs a borderless/windowed game
 
 [voice_input]                       # push-to-talk; needs: pip install -e ".[voice]"

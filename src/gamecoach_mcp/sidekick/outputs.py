@@ -100,13 +100,21 @@ class MultiOutput:
                 log.exception("%s.close failed", type(out).__name__)
 
 
+def kokoro_settings(cfg: OutputConfig):
+    from gamecoach_mcp.sidekick.kokoro_tts import KokoroSettings
+
+    return KokoroSettings(
+        folder=cfg.kokoro_folder, model=cfg.kokoro_model, threads=cfg.kokoro_threads
+    )
+
+
 def build_outputs(cfg: OutputConfig, log_stream: TextIO | None = None) -> MultiOutput:
     """LogOutput always; Speaker if cfg.voice; Overlay if cfg.overlay."""
     outputs: list[Output] = [LogOutput(cfg.log_file, stream=log_stream)]
     if cfg.voice:
         from gamecoach_mcp.sidekick.speaker import Speaker
 
-        outputs.append(Speaker(cfg.voice_name, cfg.voice_rate))
+        outputs.append(Speaker(cfg.voice_name, cfg.voice_rate, cfg.tts, kokoro_settings(cfg)))
     if cfg.overlay:
         from gamecoach_mcp.sidekick.overlay import Overlay
 

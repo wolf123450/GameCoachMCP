@@ -65,9 +65,11 @@ Prompts, memory and triggers live above the interface, so switching providers is
 The MCP server side is already provider-neutral: any MCP-capable client can connect to it.
 
 ### Output
-- **Voice (default)**: text-to-speech. Start with Windows' built-in voices (offline, free) behind a
-  `Speaker` interface so better voices (cloud TTS) can plug in later. Never talk over itself: a new
-  line waits for, or replaces, the one being spoken.
+- **Voice (default)**: text-to-speech behind a `Speaker` interface, all offline and free. Kokoro
+  (an 82M-parameter neural model via kokoro-onnx, on a couple of CPU threads) when the `[tts]`
+  extra is installed, else Windows' built-in voices. Kokoro speaks sentence by sentence,
+  synthesizing the next while one plays, so long answers start quickly. Never talk over itself: a
+  new line waits for, or replaces, the one being spoken.
 - **Overlay (optional)**: an always-on-top, click-through, see-through caption box over the game.
   Works with windowed/borderless games; exclusive fullscreen may hide it.
 - Both can run at once, and every line also goes to a log.

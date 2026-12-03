@@ -1,6 +1,7 @@
-"""Voice output: Windows SAPI5 text-to-speech (pyttsx3 elsewhere), in a dedicated thread.
+"""Voice output in a dedicated thread: Kokoro neural TTS when installed, else the system voice
+(Windows SAPI5, pyttsx3 elsewhere).
 
-pyttsx3 engines are not thread-safe and ``runAndWait`` blocks, so one worker thread owns the
+TTS engines are not thread-safe and ``runAndWait`` blocks, so one worker thread owns the
 engine (and its COM apartment) for its whole life. ``say`` only hands text to that thread.
 """
 
@@ -11,6 +12,9 @@ import logging
 import sys
 import threading
 from typing import Any
+
+from . import kokoro_tts
+from .kokoro_tts import KokoroSettings
 
 log = logging.getLogger("gamecoach.output")
 
@@ -113,8 +117,23 @@ def _sapi_rate(wpm: float) -> int:
     return max(-10, min(10, round(10 * math.log(max(wpm, 1) / 200) / math.log(3))))
 
 
-def _create_engine() -> Any:
-    """Create a fresh TTS engine in the calling thread (SAPI directly on Windows)."""
+TTS_BACKENDS = ("auto", "kokoro", "system")
+
+
+def _create_engine(tts: str = "system", kokoro: KokoroSettings | None = None) -> Any:
+    """Create a fresh TTS engine in the calling thread.
+
+    tts: "kokoro" (neural, needs the [tts] extra), "system" (SAPI on Windows, pyttsx3
+    elsewhere), or "auto" (Kokoro when installed, falling back to the system voice)."""
+    if tts not in TTS_BACKENDS:
+        raise ValueError(f"unknown tts {tts!r}; expected one of {', '.join(TTS_BACKENDS)}")
+    if tts == "kokoro" or (tts == "auto" and kokoro_tts.available()):
+        try:
+            return kokoro_tts.KokoroEngine(kokoro)
+        except Exception:
+            if tts == "kokoro":
+                raise
+            log.warning("Kokoro TTS failed to start; using the system voice", exc_info=True)
     if sys.platform == "win32":
         return _SapiEngine()
     import pyttsx3
@@ -127,14 +146,21 @@ def _voice_names(engine: Any) -> list[str]:
     return [str(v.name) for v in (engine.getProperty("voices") or [])]
 
 
-def list_voices() -> list[str]:
-    """Names of the installed TTS voices (queried in a short-lived thread with its own COM)."""
+def list_voices(kokoro: KokoroSettings | None = None) -> dict[str, list[str]]:
+    """Voice names by backend: "kokoro" (once its files are downloaded) and "system"."""
+    voices = {"kokoro": kokoro_tts.list_voices(kokoro or KokoroSettings())}
+    voices["system"] = list_system_voices()
+    return voices
+
+
+def list_system_voices() -> list[str]:
+    """Names of the installed system voices (queried in a short-lived thread with its own COM)."""
     result: list[str] = []
 
     def work() -> None:
         owed = _co_initialize()
         try:
-            engine = _create_engine()
+            engine = _create_engine("system")
             result.extend(_voice_names(engine))
             del engine
         except Exception:
@@ -152,9 +178,17 @@ def list_voices() -> list[str]:
 class Speaker:
     """Speaks lines one at a time. Never talks over itself; keeps at most one pending line."""
 
-    def __init__(self, voice_name: str | None = None, rate: int = 190) -> None:
+    def __init__(
+        self,
+        voice_name: str | None = None,
+        rate: int = 190,
+        tts: str = "system",
+        kokoro: KokoroSettings | None = None,
+    ) -> None:
         self.voice_name = voice_name
         self.rate = rate
+        self.tts = tts
+        self.kokoro = kokoro
         self._cond = threading.Condition()
         self._pending: str | None = None
         self._speaking = False
@@ -201,7 +235,7 @@ class Speaker:
     # --- worker thread ---
 
     def _setup_engine(self) -> Any:
-        engine = _create_engine()
+        engine = _create_engine(self.tts, self.kokoro)
         try:
             engine.setProperty("rate", self.rate)
         except Exception:
@@ -236,7 +270,7 @@ class Speaker:
                 current = next((v.name for v in voices if v.id == current_id), current_id)
             except Exception:
                 log.debug("could not read the current voice", exc_info=True)
-            log.info("TTS voice: system default (%s)", current or "unknown")
+            log.info("TTS voice: default (%s)", current or "unknown")
         if hasattr(engine, "interrupt_event"):
             engine.interrupt_event = self._interrupt
         return engine

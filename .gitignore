@@ -12,3 +12,4 @@ sidekick.toml
 .claude/settings.local.json
 captures/
 summaries/
+models/

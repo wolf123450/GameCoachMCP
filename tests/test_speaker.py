@@ -57,7 +57,7 @@ class FakeEngine:
 @pytest.fixture
 def engine(monkeypatch):
     eng = FakeEngine()
-    monkeypatch.setattr(speaker, "_create_engine", lambda: eng)
+    monkeypatch.setattr(speaker, "_create_engine", lambda *a, **k: eng)
     monkeypatch.setattr(speaker, "_co_initialize", lambda: False)
     return eng
 
@@ -125,7 +125,7 @@ def test_unknown_voice_falls_back_to_default(engine, caplog):
 
 def test_survives_engine_error(monkeypatch, caplog):
     eng = FakeEngine(fail_on="bad")
-    monkeypatch.setattr(speaker, "_create_engine", lambda: eng)
+    monkeypatch.setattr(speaker, "_create_engine", lambda *a, **k: eng)
     monkeypatch.setattr(speaker, "_co_initialize", lambda: False)
     eng.gate.set()
     s = speaker.Speaker()
@@ -141,7 +141,7 @@ def test_survives_engine_error(monkeypatch, caplog):
 
 
 def test_engine_init_failure_is_survivable(monkeypatch, caplog):
-    def boom():
+    def boom(*a, **k):
         raise OSError("no SAPI")
 
     monkeypatch.setattr(speaker, "_create_engine", boom)
@@ -164,8 +164,12 @@ def test_close_stops_thread_and_ignores_later_says(engine):
     s.close()  # idempotent
 
 
-def test_list_voices(engine):
-    assert speaker.list_voices() == ["Microsoft David Desktop", "Microsoft Zira Desktop"]
+def test_list_voices(engine, tmp_path):
+    voices = speaker.list_voices(speaker.KokoroSettings(folder=str(tmp_path)))
+    assert voices == {
+        "kokoro": [],  # not downloaded
+        "system": ["Microsoft David Desktop", "Microsoft Zira Desktop"],
+    }
 
 
 def test_sapi_rate_mapping():

@@ -81,9 +81,10 @@ def fake_sinks(monkeypatch):
     made = []
 
     class FakeSpeaker(Rec):
-        def __init__(self, voice_name=None, rate=190):
+        def __init__(self, voice_name=None, rate=190, tts="system", kokoro=None):
             super().__init__()
             self.args = (voice_name, rate)
+            self.tts, self.kokoro = tts, kokoro
             made.append(self)
 
     class FakeOverlay(Rec):
@@ -115,6 +116,8 @@ def test_build_outputs_all(fake_sinks, tmp_path):
     assert kinds == [LogOutput, FakeSpeaker, FakeOverlay]
     assert m.outputs[0]._log_file == cfg.log_file
     assert m.outputs[1].args == ("zira", 210)
+    assert m.outputs[1].tts == "auto"
+    assert m.outputs[1].kokoro.model == "kokoro-v1.0.onnx"
     assert m.outputs[2].args == (3.5,)
 
 

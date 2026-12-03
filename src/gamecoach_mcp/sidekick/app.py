@@ -213,13 +213,19 @@ def main(argv: list[str] | None = None) -> None:
         for w in list_windows():
             print(f"{w.width}x{w.height}\t{w.title}")
         return
+    cfg = load_config(args.config)
     if args.list_voices:
+        from .outputs import kokoro_settings
         from .speaker import list_voices
 
-        print("\n".join(list_voices()))
+        for backend, names in list_voices(kokoro_settings(cfg.output)).items():
+            print(f"[{backend}]")
+            if names:
+                print("\n".join(f"  {n}" for n in names))
+            elif backend == "kokoro":
+                print('  (not downloaded yet: pip install -e ".[tts]", then run once)')
         return
 
-    cfg = load_config(args.config)
     if args.window:
         cfg.capture.window_title = args.window
     if args.provider:
