@@ -37,3 +37,9 @@ push_to_talk = "F10"                # hold while you talk; Mouse4/Mouse5 work to
 model = "base.en"                   # tiny.en (fastest) .. small.en (most accurate)
 device = "cpu"                      # or "cuda" if you have the CUDA 12 + cuDNN 9 libraries
 answer_max_words = 30
+
+[summary]                           # the after-game recap
+max_highlights = 60                 # highlight frames kept in memory for it
+max_highlight_mb = 12
+folder = "summaries"                # where recaps are saved (relative to the project folder)
+on_exit = true                      # standalone program: write a recap when you quit

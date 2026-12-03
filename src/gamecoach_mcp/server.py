@@ -125,11 +125,57 @@ def recent_frames(seconds: float = 5.0, count: int = 4) -> list:
 
 
 @mcp.tool()
+def keep_highlight(note: str, frame: int = -1) -> str:
+    """Keep a frame from the last wait_for_moment result for the after-game summary, with a
+    short note of what it shows ("final scoreboard: 24 elims, 5 deaths", "Victory 2-0",
+    "triple kill with ult"). `frame` indexes that result's frames; -1 (default) is the newest."""
+    session = _live()
+    return session.keep_highlight(note, frame)
+
+
+@mcp.tool()
+def game_summary(max_frames: int = 12, whole_session: bool = False) -> list:
+    """After a match (or when the player asks for a recap): return the highlight frames kept
+    since the last summary, oldest first, each labelled with its time, why it was kept and what
+    was said, plus instructions for writing the recap. Works while watching and after
+    stop_watching. whole_session=True covers every highlight still kept."""
+    from .sidekick.highlights import summary_guide, summary_path
+
+    session = _live()
+    chosen = session.summary(max(1, max_frames), whole_session)
+    if not chosen:
+        msg = (
+            "No new highlights since the last recap (pass whole_session=true to recap "
+            "everything still kept), or nothing has been watched yet."
+        )
+        return [msg]
+    cfg = session.cfg
+    path = summary_path(cfg.summary, cfg.persona, session.highlights.started_wall)
+    header = (
+        f"{summary_guide(cfg.persona)}\n\n"
+        f"Then save the recap as markdown at {path} (create the folder if needed; if the file "
+        "exists, add this recap at the end), and call say with one short line: the headline "
+        "and the top thing to work on.\n\n"
+        f"{len(chosen)} highlight frames (of {len(session.highlights)} kept), oldest first:"
+    )
+    out: list = [header]
+    for i, h in enumerate(chosen):
+        out.append(f"{i + 1}. {session.highlights.label(h)}")
+        out.append(Image(data=h.jpeg, format="jpeg"))
+    return out
+
+
+@mcp.tool()
 async def stop_watching() -> str:
-    """Stop the live sidekick and report session stats."""
+    """Stop the live sidekick and report session stats. The highlights stay available to
+    game_summary."""
     if _session is None or not _session.running:
         return "Not watching."
-    return f"Stopped. Stats: {await _session.stop()}"
+    stats = await _session.stop()
+    return (
+        f"Stopped. Stats: {stats}. Call game_summary for the after-game recap "
+        f"({stats['highlights']} highlights kept)."
+    )
 
 
 @mcp.prompt()

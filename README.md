@@ -104,6 +104,27 @@ Then turn it on in `sidekick.toml` (`[voice_input] enabled = true`), or pass `--
 While voice input is on, the mic stays open so a fraction of a second from before you press
 the key can be kept, and Windows will show the microphone-in-use icon.
 
+### After-game summary
+
+At the end of a match you get a recap: the result, the final scoreboard numbers, a timeline of
+key moments (multi-kills, deaths, ultimates, rounds won and lost), lessons learned, and two or
+three concrete things to work on next time.
+
+The frame buffer only remembers the last minute, so the sidekick keeps highlight frames as it
+goes: one per moment it looked at (with the line it said, or what you asked), any frame Claude
+marks as a scoreboard, victory or defeat screen or big play, and the last frame when it stops.
+They stay in memory only, capped at 60 frames / 12 MB (`[summary]` in `sidekick.toml`); the
+least interesting, oldest ones go first.
+
+- **Claude Code (Option A):** when it sees the victory or defeat screen, when you ask for a
+  recap ("how did that game go?"), or after `stop_watching`, Claude calls `game_summary`, writes
+  the recap in the chat, saves it to `summaries/<date>-<time>-<game>.md` (gitignored), and says
+  a one-line headline out loud. Each recap covers the highlights since the previous one, so a
+  multi-match session gets one recap per match.
+- **Standalone program (Option B):** when you quit with Ctrl+C it asks the model for the same
+  recap, prints it, and saves it to `summaries/`. Turn this off with `--no-summary` or
+  `[summary] on_exit = false`.
+
 ### Settings
 
 Copy [sidekick.example.toml](sidekick.example.toml) to `sidekick.toml` to change the persona,
@@ -122,7 +143,9 @@ the `GAMECOACH_CONFIG` environment variable.
 | `wait_for_moment` | Waits for something worth reacting to and returns a few frames. |
 | `say` | Speaks a line to the player (voice and/or caption). |
 | `recent_frames` | Frames from the last few seconds, while watching. |
-| `stop_watching` | Stops the sidekick and reports stats. |
+| `keep_highlight` | Keeps a frame of the last moment, with a note, for the after-game summary. |
+| `game_summary` | Returns the session's highlight frames, labelled, for writing the recap. |
+| `stop_watching` | Stops the sidekick and reports stats. Highlights stay for `game_summary`. |
 
 Prompt: `sidekick(window_title, game)` turns the connected model into the live sidekick.
 
@@ -136,7 +159,8 @@ ruff check .
 ## Privacy
 
 This project captures your screen. MCP captures go only to the MCP client you connect; sidekick
-frames go only to the model provider you configure. Nothing is written to disk.
+frames go only to the model provider you configure. Nothing is written to disk except
+after-game recaps (text only) in `summaries/`.
 
 ## License
 

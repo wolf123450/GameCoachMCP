@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import logging
 import time
+from pathlib import Path
 
 from ..buffer import FrameBuffer
 from ..capturer import Capturer
@@ -13,6 +14,7 @@ from ..frames import Frame
 from ..providers import ProviderError, create_model
 from .commentator import Commentator
 from .config import SidekickConfig, load_config
+from .highlights import SESSION_END, Highlight, HighlightReel, summary_guide, summary_path
 from .hotkey import watch_hotkey
 from .outputs import build_outputs
 from .trigger import PLAYER_ASKED, PLAYER_REASONS, PLAYER_SAID, Trigger
@@ -31,6 +33,8 @@ class Sidekick:
         self._frames: asyncio.Queue[Frame] = asyncio.Queue(maxsize=8)
         self._in_flight: asyncio.Task | None = None
         self._said: str | None = None
+        self.highlights = HighlightReel(cfg.summary)
+        self.highlights.reset()
         self.stats = {
             "triggers": 0, "spoken": 0, "skipped": 0, "stale": 0, "errors": 0, "heard": 0,
         }
@@ -98,6 +102,9 @@ class Sidekick:
             for task in tasks:
                 task.cancel()
             capturer.stop()
+            last = self.buffer.latest()
+            if last is not None:
+                self.highlights.add(Highlight(last.t, last.jpeg, SESSION_END))
             if self._in_flight:
                 self._in_flight.cancel()
             self.outputs.close()
@@ -107,6 +114,7 @@ class Sidekick:
         frames = self.buffer.window(self.cfg.model.frame_window_seconds + 1.0)
         if not frames:
             return
+        highlight = self.highlights.add(Highlight(frames[-1].t, frames[-1].jpeg, reason, said=said))
         try:
             line = await self.commentator.comment(
                 frames, reason, said, self.cfg.voice_input.answer_max_words
@@ -126,10 +134,46 @@ class Sidekick:
             return
         log.info("[%s] %.1fs", reason, latency)
         self.outputs.say(line)
+        highlight.line = line
         now = time.monotonic()
         self.trigger.spoke(now)
         self.commentator.record_spoken(line, now)
         self.stats["spoken"] += 1
+
+    async def write_summary(self) -> Path | None:
+        """Ask the model for an after-game recap from the kept highlights; save it as markdown.
+
+        Returns the file written, or None if there was nothing to summarize or the model
+        failed."""
+        chosen = self.highlights.select(self.cfg.summary.max_frames)
+        if not chosen:
+            return None
+        labels = "\n".join(f"{i + 1}. {self.highlights.label(h)}" for i, h in enumerate(chosen))
+        text = f"{summary_guide(self.cfg.persona)}\n\nThe frames, in order:\n{labels}"
+        system = (
+            f"You are {self.cfg.persona.name}, the player's gaming sidekick and coach, writing "
+            "a recap after the session."
+        )
+        log.info("writing the after-game summary from %d highlights...", len(chosen))
+        try:
+            recap = await self.model.complete(
+                system, [h.jpeg for h in chosen], text, max(self.cfg.model.max_output_tokens, 2000)
+            )
+        except ProviderError as e:
+            log.warning("summary failed: %s", e)
+            return None
+        recap = (recap or "").strip()
+        if not recap:
+            return None
+        path = summary_path(self.cfg.summary, self.cfg.persona, self.highlights.started_wall)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.highlights.started_wall))
+        game = self.cfg.persona.game or "Game"
+        with path.open("a", encoding="utf-8") as f:
+            f.write(f"# {game} recap, {stamp}\n\n{recap}\n\n")
+        print(f"\n{recap}\n")
+        log.info("summary saved to %s", path)
+        return path
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -146,6 +190,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--dry-run", action="store_true", help="use the free offline fake model")
     p.add_argument("--list-windows", action="store_true", help="list capturable windows and exit")
     p.add_argument("--list-voices", action="store_true", help="list TTS voices and exit")
+    p.add_argument(
+        "--no-summary", action="store_true", help="don't write an after-game recap on exit"
+    )
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
 
@@ -189,11 +236,19 @@ def main(argv: list[str] | None = None) -> None:
         cfg.output.overlay = True
     if args.listen:
         cfg.voice_input.enabled = True
+    if args.no_summary:
+        cfg.summary.on_exit = False
 
+    sidekick = Sidekick(cfg)
     try:
-        asyncio.run(Sidekick(cfg).run())
+        asyncio.run(sidekick.run())
     except KeyboardInterrupt:
         pass
+    if cfg.summary.on_exit:
+        try:
+            asyncio.run(sidekick.write_summary())
+        except KeyboardInterrupt:
+            pass
 
 
 if __name__ == "__main__":

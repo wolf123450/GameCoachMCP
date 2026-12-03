@@ -18,6 +18,7 @@ from ..capturer import Capturer
 from ..frames import Frame
 from .commentator import build_system_prompt, clean_line, pick_frames
 from .config import SidekickConfig
+from .highlights import SESSION_END, Highlight, HighlightReel
 from .hotkey import watch_hotkey
 from .outputs import MultiOutput, build_outputs
 from .trigger import PLAYER_ASKED, PLAYER_REASONS, PLAYER_SAID, Trigger
@@ -40,6 +41,9 @@ def _words(text: str) -> set[str]:
 
     return set(re.findall(r"[a-z0-9']+", text.lower()))
 
+
+SUMMARY = "summary"
+"""_last_reason after game_summary: the next line is the recap's headline."""
 
 ASK_COALESCE_SECONDS = 6.0
 """Hotkey presses while an earlier ask is still waiting for its answer are merged into it."""
@@ -72,6 +76,10 @@ class LiveSession:
         self._spoken: list[tuple[float, str]] = []
         self._press_overlapped = False
         self.voice_input = None  # VoiceInput, when enabled
+        self.highlights = HighlightReel(cfg.summary)
+        self._last_highlight: Highlight | None = None
+        self._last_frames: list[Frame] = []
+        self._summarized_until: float | None = None
         self.stats = {
             "moments": 0, "spoken": 0, "dropped_late": 0, "discarded_old": 0,
             "heard": 0, "asks_merged": 0, "echo_dropped": 0,
@@ -128,6 +136,11 @@ class LiveSession:
         self._pending = None
         self._ask_open_since = None
         self._said = None
+        self.highlights = HighlightReel(self.cfg.summary)
+        self.highlights.reset()
+        self._last_highlight = None
+        self._last_frames = []
+        self._summarized_until = None
         # stdout is the MCP protocol channel: the console log must go to stderr.
         self.outputs = build_outputs(self.cfg.output, log_stream=sys.stderr)
         self.capturer = Capturer(
@@ -211,6 +224,10 @@ class LiveSession:
             if reason == PLAYER_SAID:
                 said, self._said = self._said, None
             self.stats["moments"] += 1
+            self._last_frames = picked
+            self._last_highlight = self.highlights.add(
+                Highlight(picked[-1].t, picked[-1].jpeg, reason, said=said)
+            )
             return Moment(reason, t, picked, said)
 
     def recent(self, seconds: float, count: int) -> list[Frame]:
@@ -221,7 +238,7 @@ class LiveSession:
             raise RuntimeError("not watching; call start_watching first")
         persona = self.cfg.persona
         words = persona.max_words
-        if self._last_reason == PLAYER_SAID:
+        if self._last_reason in (PLAYER_SAID, SUMMARY):
             words = max(words, self.cfg.voice_input.answer_max_words)
         line = clean_line(text, words, persona.name)
         if line is None:
@@ -237,6 +254,9 @@ class LiveSession:
                     "Respond faster: fewer words of thought, then call say."
                 )
         self.outputs.say(line)
+        if self._last_highlight is not None:
+            self._last_highlight.line = line
+            self._last_highlight = None
         self._spoken = [(t, s) for t, s in self._spoken if now - t < ECHO_WINDOW_SECONDS]
         self._spoken.append((now, line))
         self.trigger.spoke(now)
@@ -246,7 +266,37 @@ class LiveSession:
         self.stats["spoken"] += 1
         return f"Spoken: {line}"
 
+    def keep_highlight(self, note: str, frame: int = -1) -> str:
+        """Pin one frame of the last moment (default: its newest) with a note, so the summary
+        keeps it: scoreboards, victory or defeat screens, a big play."""
+        if not self._last_frames:
+            return "Nothing to keep yet: no moment has been delivered."
+        try:
+            f = self._last_frames[frame]
+        except IndexError:
+            return f"No frame {frame}: the last moment had {len(self._last_frames)}."
+        note = " ".join(note.split()) or "marked"
+        self.highlights.mark(f.t, f.jpeg, note)
+        return f"Kept ({len(self.highlights)} highlights): {note}"
+
+    def summary(self, max_frames: int, whole_session: bool = False) -> list[Highlight]:
+        """Highlights for a recap, oldest first: those since the previous summary, or all of
+        them. The next say() is the recap's spoken line, so it is never dropped as late."""
+        after = None if whole_session else self._summarized_until
+        chosen = self.highlights.select(max_frames, after=after)
+        if after is not None and all(h.reason == SESSION_END for h in chosen):
+            chosen = []  # only the closing frame is new: that match was already recapped
+        if chosen:
+            self._summarized_until = max(h.t for h in self.highlights.items())
+        self._last_moment_t = None
+        self._last_highlight = None
+        self._last_reason = SUMMARY
+        return chosen
+
     async def stop(self) -> dict:
+        last = self.buffer.latest() if self.capturer else None
+        if last is not None:
+            self.highlights.add(Highlight(last.t, last.jpeg, SESSION_END))
         for task in self._tasks:
             task.cancel()
         for task in self._tasks:
@@ -260,7 +310,7 @@ class LiveSession:
             await asyncio.to_thread(self.outputs.close)
             self.outputs = None
         self.voice_input = None
-        return dict(self.stats)
+        return {**self.stats, "highlights": len(self.highlights)}
 
 
 def sidekick_instructions(cfg: SidekickConfig, window_title: str = "") -> str:
@@ -277,7 +327,17 @@ either call say with your one line, or call nothing if it's a SKIP. Then call wa
 again straight away. If it reports nothing happened, just call it again.
 3. When the player talks to you (wait_for_moment says "The player said: ..."), answer what \
 they asked, using the frames for context. Those replies may be a bit longer than commentary.
-4. Speed matters more than polish: decide quickly, keep thinking short, and don't write \
-commentary or summaries in the chat. Your words reach the player only through say, and a line \
-that arrives too long after its moment is dropped.
-5. Keep looping until I tell you to stop; then call stop_watching."""
+4. When the frames show a scoreboard, a victory or defeat screen, a round result, or a play \
+worth remembering (a multi-kill, an ultimate, a death that teaches something), also call \
+keep_highlight with a short note of what it shows (read the numbers off a scoreboard), so it \
+makes the after-game summary. The frame index defaults to the newest; pass another if the \
+screen is in an earlier frame.
+5. When a match ends (a victory or defeat screen) or the player asks for a summary or recap, \
+call game_summary and write the recap it asks for in the chat, save it as markdown at the path \
+it gives, and call say with one short line: the headline and the top thing to work on. Then go \
+back to the loop.
+6. Speed matters more than polish: decide quickly, keep thinking short, and don't write \
+commentary in the chat (the after-game recap is the one exception). Your words reach the \
+player only through say, and a line that arrives too long after its moment is dropped.
+7. Keep looping until I tell you to stop; then call stop_watching and game_summary, and write \
+the recap as in step 5 unless you already did for the last match."""

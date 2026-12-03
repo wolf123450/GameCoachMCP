@@ -105,6 +105,22 @@ class McpConfig:
 
 
 @dataclass
+class SummaryConfig:
+    """The after-game summary, built from highlight frames kept during the session."""
+
+    max_highlights: int = 60
+    """Most highlight frames kept in memory; the least interesting, oldest go first."""
+    max_highlight_mb: float = 12.0
+    """Memory cap for the kept frames (JPEG bytes)."""
+    folder: str = "summaries"
+    """Where recaps are saved as markdown (relative paths are under the repo root)."""
+    on_exit: bool = True
+    """Standalone program: write a recap through the model when you quit (Ctrl+C)."""
+    max_frames: int = 12
+    """Highlight frames sent to the model for the recap."""
+
+
+@dataclass
 class SidekickConfig:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     trigger: TriggerConfig = field(default_factory=TriggerConfig)
@@ -113,6 +129,7 @@ class SidekickConfig:
     output: OutputConfig = field(default_factory=OutputConfig)
     voice_input: VoiceInputConfig = field(default_factory=VoiceInputConfig)
     mcp: McpConfig = field(default_factory=McpConfig)
+    summary: SummaryConfig = field(default_factory=SummaryConfig)
 
 
 def _build(cls: type, data: dict[str, Any]) -> Any:
