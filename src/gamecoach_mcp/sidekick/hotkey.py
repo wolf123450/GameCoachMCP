@@ -15,16 +15,35 @@ def vk_code(key: str) -> int:
     raise ValueError(f"unsupported hotkey {key!r}; use F1..F12")
 
 
-async def watch_hotkey(key: str, on_press: Callable[[], None], poll_s: float = 0.05) -> None:
-    """Call on_press once per key press until cancelled. No-op off Windows."""
-    if sys.platform != "win32":
-        return
+def _key_down(vk: int) -> bool:
+    return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+async def watch_key(
+    key: str,
+    on_press: Callable[[], None] | None = None,
+    on_release: Callable[[], None] | None = None,
+    poll_s: float = 0.03,
+    is_down: Callable[[int], bool] | None = None,
+) -> None:
+    """Call on_press when the key goes down and on_release when it comes back up, until
+    cancelled. No-op off Windows (unless is_down is given, for tests)."""
+    if is_down is None:
+        if sys.platform != "win32":
+            return
+        is_down = _key_down
     vk = vk_code(key)
-    get_state = ctypes.windll.user32.GetAsyncKeyState
     was_down = False
     while True:
-        down = bool(get_state(vk) & 0x8000)
-        if down and not was_down:
+        down = is_down(vk)
+        if down and not was_down and on_press:
             on_press()
+        elif was_down and not down and on_release:
+            on_release()
         was_down = down
         await asyncio.sleep(poll_s)
+
+
+async def watch_hotkey(key: str, on_press: Callable[[], None], poll_s: float = 0.05) -> None:
+    """Call on_press once per key press until cancelled. No-op off Windows."""
+    await watch_key(key, on_press=on_press, poll_s=poll_s)

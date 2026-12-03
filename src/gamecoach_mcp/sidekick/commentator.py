@@ -12,6 +12,7 @@ from .config import ModelConfig, PersonaConfig
 
 SKIP = "SKIP"
 PLAYER_ASKED = "player asked"
+PLAYER_SAID = "player said"
 
 _REASON_HINTS = {
     "scene change": "The picture changed sharply: maybe a death, a kill, a round start or end, "
@@ -21,6 +22,8 @@ _REASON_HINTS = {
     "something is actually worth saying.",
     PLAYER_ASKED: "The player pressed the hotkey to ask you what just happened or what to do. "
     "They are waiting for an answer: do not reply SKIP.",
+    PLAYER_SAID: "The player just spoke to you out loud (their words are below). Answer what "
+    "they said, using the frames for context. They are waiting: do not reply SKIP.",
 }
 
 
@@ -146,11 +149,20 @@ class Commentator:
         self.system_prompt = build_system_prompt(persona, model_cfg.frame_window_seconds)
         self._memory: deque[tuple[float, str]] = deque(maxlen=max(0, memory_lines))
 
-    async def comment(self, frames: list[Frame], reason: str) -> str | None:
+    async def comment(
+        self,
+        frames: list[Frame],
+        reason: str,
+        said: str | None = None,
+        answer_max_words: int | None = None,
+    ) -> str | None:
         """frames: recent buffered frames, oldest first (may be more than needed). Picks
         model_cfg.frames_per_comment frames spread evenly across the last
         model_cfg.frame_window_seconds (always including the newest). Returns one cleaned-up line,
         or None if the model chose to stay quiet or returned nothing usable.
+
+        ``said`` is what the player said out loud (push-to-talk); the reply to it may use up to
+        ``answer_max_words`` words.
 
         ProviderError from the model propagates to the caller."""
         picked = pick_frames(
@@ -158,14 +170,17 @@ class Commentator:
         )
         if not picked:
             return None
-        text = self.build_user_text(reason, now=picked[-1].t)
+        words = self.persona.max_words
+        if said and answer_max_words:
+            words = max(words, answer_max_words)
+        text = self.build_user_text(reason, now=picked[-1].t, said=said, max_words=words)
         raw = await self.model.complete(
             self.system_prompt,
             [f.jpeg for f in picked],
             text,
             self.model_cfg.max_output_tokens,
         )
-        return clean_line(raw, self.persona.max_words, self.persona.name)
+        return clean_line(raw, words, self.persona.name)
 
     def record_spoken(self, line: str, t: float) -> None:
         """Called by the app only when the line was actually delivered (not dropped as stale);
@@ -173,11 +188,16 @@ class Commentator:
         if line and self._memory.maxlen:
             self._memory.append((t, line))
 
-    def build_user_text(self, reason: str, now: float) -> str:
+    def build_user_text(
+        self, reason: str, now: float, said: str | None = None, max_words: int | None = None
+    ) -> str:
+        words = max_words or self.persona.max_words
         parts = [f"Why you were called: {reason}."]
         hint = _REASON_HINTS.get(reason)
         if hint:
             parts.append(hint)
+        if said:
+            parts.append(f'The player said: "{said}"')
         if self._memory:
             parts.append("Your recent lines (don't repeat them):")
             for t, line in self._memory:
@@ -185,13 +205,10 @@ class Commentator:
                 parts.append(f"- {ago}s ago: {line}")
         else:
             parts.append("You haven't said anything yet this session.")
-        if reason == PLAYER_ASKED:
-            parts.append(
-                f"Answer with just your line, at most {self.persona.max_words} words."
-            )
+        if reason in (PLAYER_ASKED, PLAYER_SAID) or said:
+            parts.append(f"Answer with just your line, at most {words} words.")
         else:
             parts.append(
-                f"Answer with just your line (at most {self.persona.max_words} words), "
-                f"or exactly {SKIP}."
+                f"Answer with just your line (at most {words} words), or exactly {SKIP}."
             )
         return "\n".join(parts)

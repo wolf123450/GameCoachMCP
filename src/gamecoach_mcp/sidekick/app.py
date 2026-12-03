@@ -15,7 +15,7 @@ from .commentator import Commentator
 from .config import SidekickConfig, load_config
 from .hotkey import watch_hotkey
 from .outputs import build_outputs
-from .trigger import Trigger
+from .trigger import PLAYER_ASKED, PLAYER_REASONS, PLAYER_SAID, Trigger
 
 log = logging.getLogger("gamecoach.sidekick")
 
@@ -30,7 +30,15 @@ class Sidekick:
         self.outputs = build_outputs(cfg.output)
         self._frames: asyncio.Queue[Frame] = asyncio.Queue(maxsize=8)
         self._in_flight: asyncio.Task | None = None
-        self.stats = {"triggers": 0, "spoken": 0, "skipped": 0, "stale": 0, "errors": 0}
+        self._said: str | None = None
+        self.stats = {
+            "triggers": 0, "spoken": 0, "skipped": 0, "stale": 0, "errors": 0, "heard": 0,
+        }
+
+    def _on_heard(self, text: str) -> None:
+        self.stats["heard"] += 1
+        self._said = text
+        self.trigger.request(PLAYER_SAID)
 
     def _on_frame(self, loop: asyncio.AbstractEventLoop, frame: Frame) -> None:
         def put() -> None:
@@ -44,11 +52,17 @@ class Sidekick:
         loop = asyncio.get_running_loop()
         capturer = Capturer(self.cfg.capture, self.buffer, lambda f: self._on_frame(loop, f))
         capturer.start()
-        hotkey = None
+        tasks: list[asyncio.Task] = []
         if self.cfg.trigger.hotkey:
-            hotkey = asyncio.create_task(
-                watch_hotkey(self.cfg.trigger.hotkey, lambda: self.trigger.request("player asked"))
-            )
+            tasks.append(asyncio.create_task(
+                watch_hotkey(self.cfg.trigger.hotkey, lambda: self.trigger.request(PLAYER_ASKED))
+            ))
+        voice = None
+        if self.cfg.voice_input.enabled:
+            from .voice_input import VoiceInput
+
+            voice = VoiceInput(self.cfg.voice_input, self._on_heard)
+            tasks.append(asyncio.create_task(voice.run()))
         log.info("sidekick running with %s; %s", self.model.name, capturer.status)
         last_status = ""
         try:
@@ -60,26 +74,38 @@ class Sidekick:
                 reason = self.trigger.observe(frame)
                 if reason is None:
                     continue
-                if (self._in_flight and not self._in_flight.done()) or self.outputs.busy():
+                in_flight = self._in_flight is not None and not self._in_flight.done()
+                if reason in PLAYER_REASONS:
+                    if in_flight and reason == PLAYER_SAID:
+                        self._in_flight.cancel()  # a fresh question beats a pending comment
+                    elif in_flight:
+                        log.debug("hotkey ignored: an answer is already on its way")
+                        continue
+                elif in_flight or self.outputs.busy():
                     log.debug("trigger %r ignored: still busy", reason)
                     continue
+                said = None
+                if reason == PLAYER_SAID:
+                    said, self._said = self._said, None
                 self.stats["triggers"] += 1
-                self._in_flight = asyncio.create_task(self._comment(reason, frame.t))
+                self._in_flight = asyncio.create_task(self._comment(reason, frame.t, said))
         finally:
-            if hotkey:
-                hotkey.cancel()
+            for task in tasks:
+                task.cancel()
             capturer.stop()
             if self._in_flight:
                 self._in_flight.cancel()
             self.outputs.close()
             log.info("stats: %s", self.stats)
 
-    async def _comment(self, reason: str, t_trigger: float) -> None:
+    async def _comment(self, reason: str, t_trigger: float, said: str | None = None) -> None:
         frames = self.buffer.window(self.cfg.model.frame_window_seconds + 1.0)
         if not frames:
             return
         try:
-            line = await self.commentator.comment(frames, reason)
+            line = await self.commentator.comment(
+                frames, reason, said, self.cfg.voice_input.answer_max_words
+            )
         except ProviderError as e:
             self.stats["errors"] += 1
             log.warning("model error: %s", e)
@@ -89,7 +115,7 @@ class Sidekick:
             self.stats["skipped"] += 1
             log.info("[%s] stayed quiet (%.1fs)", reason, latency)
             return
-        if latency > self.cfg.model.stale_after_seconds and reason != "player asked":
+        if latency > self.cfg.model.stale_after_seconds and reason not in PLAYER_REASONS:
             self.stats["stale"] += 1
             log.info("[%s] dropped stale line after %.1fs: %s", reason, latency, line)
             return
@@ -109,6 +135,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--model", help="model id (default: the provider's default)")
     p.add_argument("--no-voice", action="store_true", help="don't speak lines")
     p.add_argument("--overlay", action="store_true", help="show lines on screen")
+    p.add_argument(
+        "--listen", action="store_true", help="push-to-talk voice input (hold F10 by default)"
+    )
     p.add_argument("--dry-run", action="store_true", help="use the free offline fake model")
     p.add_argument("--list-windows", action="store_true", help="list capturable windows and exit")
     p.add_argument("--list-voices", action="store_true", help="list TTS voices and exit")
@@ -153,6 +182,8 @@ def main(argv: list[str] | None = None) -> None:
         cfg.output.voice = False
     if args.overlay:
         cfg.output.overlay = True
+    if args.listen:
+        cfg.voice_input.enabled = True
 
     try:
         asyncio.run(Sidekick(cfg).run())

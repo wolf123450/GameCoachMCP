@@ -66,7 +66,8 @@ frames and decides what to say, looping on the `wait_for_moment` and `say` tools
    ```
    /mcp__gamecoach__sidekick "Counter-Strike" "Counter-Strike 2"
    ```
-3. Play. Press **F9** to ask for a comment. Tell Claude "stop" when you're done.
+3. Play. Press **F9** to ask for a comment, or hold **F10** and talk to it (see
+   [Talking to the sidekick](#talking-to-the-sidekick)). Tell Claude "stop" when you're done.
 
 Tips: a faster model (`/model`) gives snappier lines. Long sessions use your plan's usage
 limits like any other Claude Code work. Claude Desktop's chat can also connect to the server (see
@@ -84,6 +85,22 @@ gamecoach-sidekick --window "Counter-Strike"
 - **Keys:** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, from the environment or a
   `.env` file in the project folder. Choose the provider with `--provider anthropic|openai|gemini`.
 - **Output:** voice by default (`--list-voices`), plus on-screen captions with `--overlay`.
+
+### Talking to the sidekick
+
+Hold **F10**, say something ("should I push or hold?", "what killed me?"), and let go. Your words
+are transcribed on your own PC with [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
+and sent to the sidekick along with what's on screen, and it answers out loud. Audio is only
+kept in memory while the key is held, and nothing is recorded otherwise.
+
+```powershell
+pip install -e ".[voice]"
+```
+
+Then turn it on in `sidekick.toml` (`[voice_input] enabled = true`), or pass `--listen` to
+`gamecoach-sidekick`. The first run downloads the speech model (about 150 MB for `base.en`).
+While voice input is on, the mic stays open so a fraction of a second from before you press
+the key can be kept, and Windows will show the microphone-in-use icon.
 
 ### Settings
 

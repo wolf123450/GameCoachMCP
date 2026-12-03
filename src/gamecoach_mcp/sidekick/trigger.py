@@ -25,6 +25,11 @@ HOUR_SECONDS = 3600.0
 SCENE_CHANGE = "scene change"
 SUSTAINED_ACTION = "sustained action"
 HEARTBEAT = "heartbeat"
+PLAYER_ASKED = "player asked"
+"""The player pressed the hotkey."""
+PLAYER_SAID = "player said"
+"""The player said something (push-to-talk)."""
+PLAYER_REASONS = frozenset({PLAYER_ASKED, PLAYER_SAID})
 
 
 def _to_array(frame: Frame) -> np.ndarray:
@@ -53,9 +58,12 @@ class Trigger:
         """Latest per-frame motion, 0..1 (mean absolute thumbnail difference)."""
         return self._last_motion
 
-    def request(self, reason: str = "player asked") -> None:
+    def request(self, reason: str = PLAYER_ASKED) -> None:
         """Manual trigger: the next observe() returns ``reason`` (bypasses min gap and heartbeat,
-        still counted against, and blocked by, the hourly cap)."""
+        still counted against, and blocked by, the hourly cap). A pending PLAYER_SAID is never
+        replaced by another kind of request."""
+        if self._pending == PLAYER_SAID and reason != PLAYER_SAID:
+            return
         self._pending = reason
 
     def spoke(self, t: float) -> None:

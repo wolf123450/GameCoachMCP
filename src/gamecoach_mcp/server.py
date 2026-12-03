@@ -86,7 +86,13 @@ async def wait_for_moment(timeout_seconds: float | None = None) -> list:
         return [f"Nothing happened yet ({session.status}). Call wait_for_moment again."]
     age = time.monotonic() - moment.t
     span = moment.frames[-1].t - moment.frames[0].t if len(moment.frames) > 1 else 0.0
-    if moment.reason == "player asked":
+    if moment.said:
+        why = (
+            f'The player said: "{moment.said}". Answer them now with say (up to '
+            f"{session.cfg.voice_input.answer_max_words} words), using the frames for context. "
+            "Don't skip."
+        )
+    elif moment.reason == "player asked":
         why = "The player pressed the hotkey: they want you to say something now. Don't skip."
     else:
         why = f"Trigger: {moment.reason}."
@@ -100,7 +106,10 @@ async def wait_for_moment(timeout_seconds: float | None = None) -> list:
 @mcp.tool()
 def say(text: str) -> str:
     """Speak one short line to the player (voice and/or on-screen caption)."""
-    return _live().say(text)
+    try:
+        return _live().say(text)
+    except RuntimeError as e:
+        return f"Not spoken: {e}."
 
 
 @mcp.tool()

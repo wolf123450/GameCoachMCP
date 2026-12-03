@@ -8,5 +8,6 @@ build/
 .pytest_cache/
 .ruff_cache/
 .env
+sidekick.toml
 .claude/settings.local.json
 captures/

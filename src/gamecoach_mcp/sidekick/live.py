@@ -20,11 +20,12 @@ from .commentator import build_system_prompt, clean_line, pick_frames
 from .config import SidekickConfig
 from .hotkey import watch_hotkey
 from .outputs import MultiOutput, build_outputs
-from .trigger import Trigger
+from .trigger import PLAYER_ASKED, PLAYER_REASONS, PLAYER_SAID, Trigger
 
 log = logging.getLogger("gamecoach.live")
 
-PLAYER_ASKED = "player asked"
+ASK_COALESCE_SECONDS = 6.0
+"""Hotkey presses while an earlier ask is still waiting for its answer are merged into it."""
 
 
 @dataclass
@@ -32,6 +33,8 @@ class Moment:
     reason: str
     t: float
     frames: list[Frame]
+    said: str | None = None
+    """What the player said (push-to-talk), for PLAYER_SAID moments."""
 
 
 class LiveSession:
@@ -46,7 +49,14 @@ class LiveSession:
         self._event: asyncio.Event | None = None
         self._tasks: list[asyncio.Task] = []
         self._last_moment_t: float | None = None
-        self.stats = {"moments": 0, "spoken": 0, "dropped_late": 0, "discarded_old": 0}
+        self._last_reason: str | None = None
+        self._ask_open_since: float | None = None  # an ask is pending or awaiting its answer
+        self._said: str | None = None
+        self.voice_input = None  # VoiceInput, when enabled
+        self.stats = {
+            "moments": 0, "spoken": 0, "dropped_late": 0, "discarded_old": 0,
+            "heard": 0, "asks_merged": 0,
+        }
 
     @property
     def running(self) -> bool:
@@ -54,7 +64,25 @@ class LiveSession:
 
     @property
     def status(self) -> str:
-        return self.capturer.status if self.capturer else "not watching"
+        if not self.capturer:
+            return "not watching"
+        if self.voice_input is not None:
+            return f"{self.capturer.status}; {self.voice_input.status}"
+        return self.capturer.status
+
+    def _on_hotkey(self) -> None:
+        now = time.monotonic()
+        if self._ask_open_since is not None and now - self._ask_open_since < ASK_COALESCE_SECONDS:
+            self.stats["asks_merged"] += 1
+            return
+        self._ask_open_since = now
+        self.trigger.request(PLAYER_ASKED)
+
+    def _on_heard(self, text: str) -> None:
+        self.stats["heard"] += 1
+        self._said = text
+        self._ask_open_since = time.monotonic()
+        self.trigger.request(PLAYER_SAID)
 
     async def start(self, window_title: str | None) -> str:
         if self.running:
@@ -66,6 +94,8 @@ class LiveSession:
         self._frames = asyncio.Queue(maxsize=8)
         self._event = asyncio.Event()
         self._pending = None
+        self._ask_open_since = None
+        self._said = None
         # stdout is the MCP protocol channel: the console log must go to stderr.
         self.outputs = build_outputs(self.cfg.output, log_stream=sys.stderr)
         self.capturer = Capturer(
@@ -75,10 +105,13 @@ class LiveSession:
         self._tasks = [asyncio.create_task(self._consume())]
         if self.cfg.trigger.hotkey:
             self._tasks.append(
-                asyncio.create_task(
-                    watch_hotkey(self.cfg.trigger.hotkey, lambda: self.trigger.request(PLAYER_ASKED))
-                )
+                asyncio.create_task(watch_hotkey(self.cfg.trigger.hotkey, self._on_hotkey))
             )
+        if self.cfg.voice_input.enabled:
+            from .voice_input import VoiceInput
+
+            self.voice_input = VoiceInput(self.cfg.voice_input, self._on_heard)
+            self._tasks.append(asyncio.create_task(self.voice_input.run()))
         await asyncio.sleep(0.5)  # let the first frames arrive so status is meaningful
         return self.status
 
@@ -93,11 +126,20 @@ class LiveSession:
         while True:
             frame = await self._frames.get()
             reason = self.trigger.observe(frame)
-            if reason is None or (self.outputs and self.outputs.busy()):
+            if reason is None:
                 continue
-            # Keep only the newest moment, but never let a heartbeat replace a hotkey ask.
-            if self._pending and self._pending[0] == PLAYER_ASKED and reason != PLAYER_ASKED:
+            player = reason in PLAYER_REASONS
+            # Automatic triggers wait for the voice to finish; the player never does.
+            if not player and self.outputs and self.outputs.busy():
                 continue
+            # Keep only the newest moment, but never let an automatic one replace a player's,
+            # nor a hotkey ask replace something the player said.
+            if self._pending:
+                held = self._pending[0]
+                if held == PLAYER_SAID and reason != PLAYER_SAID:
+                    continue
+                if held in PLAYER_REASONS and not player:
+                    continue
             self._pending = (reason, frame.t)
             self._event.set()
 
@@ -118,7 +160,7 @@ class LiveSession:
             self._pending = None
             self._event.clear()
             age = time.monotonic() - t
-            if reason != PLAYER_ASKED and age > self.cfg.mcp.max_moment_age_seconds:
+            if reason not in PLAYER_REASONS and age > self.cfg.mcp.max_moment_age_seconds:
                 self.stats["discarded_old"] += 1
                 continue
             window = self.cfg.model.frame_window_seconds
@@ -127,8 +169,12 @@ class LiveSession:
             if not picked:
                 continue
             self._last_moment_t = t
+            self._last_reason = reason
+            said = None
+            if reason == PLAYER_SAID:
+                said, self._said = self._said, None
             self.stats["moments"] += 1
-            return Moment(reason, t, picked)
+            return Moment(reason, t, picked, said)
 
     def recent(self, seconds: float, count: int) -> list[Frame]:
         return pick_frames(self.buffer.window(seconds), count, seconds)
@@ -137,7 +183,10 @@ class LiveSession:
         if not self.running or self.outputs is None:
             raise RuntimeError("not watching; call start_watching first")
         persona = self.cfg.persona
-        line = clean_line(text, persona.max_words, persona.name)
+        words = persona.max_words
+        if self._last_reason == PLAYER_SAID:
+            words = max(words, self.cfg.voice_input.answer_max_words)
+        line = clean_line(text, words, persona.name)
         if line is None:
             return "Nothing spoken (empty line or SKIP)."
         now = time.monotonic()
@@ -153,6 +202,8 @@ class LiveSession:
         self.outputs.say(line)
         self.trigger.spoke(now)
         self._last_moment_t = None
+        self._last_reason = None
+        self._ask_open_since = None
         self.stats["spoken"] += 1
         return f"Spoken: {line}"
 
@@ -169,6 +220,7 @@ class LiveSession:
         if self.outputs:
             await asyncio.to_thread(self.outputs.close)
             self.outputs = None
+        self.voice_input = None
         return dict(self.stats)
 
 
@@ -184,7 +236,9 @@ one short sentence and keep going: it starts capturing when the window appears.
 2. Then loop without stopping: call wait_for_moment. When it returns frames, look at them and \
 either call say with your one line, or call nothing if it's a SKIP. Then call wait_for_moment \
 again straight away. If it reports nothing happened, just call it again.
-3. Speed matters more than polish: decide quickly, keep thinking short, and don't write \
+3. When the player talks to you (wait_for_moment says "The player said: ..."), answer what \
+they asked, using the frames for context. Those replies may be a bit longer than commentary.
+4. Speed matters more than polish: decide quickly, keep thinking short, and don't write \
 commentary or summaries in the chat. Your words reach the player only through say, and a line \
 that arrives too long after its moment is dropped.
-4. Keep looping until I tell you to stop; then call stop_watching."""
+5. Keep looping until I tell you to stop; then call stop_watching."""

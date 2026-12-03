@@ -68,6 +68,30 @@ class OutputConfig:
 
 
 @dataclass
+class VoiceInputConfig:
+    """Push-to-talk: hold a key, ask the sidekick something out loud. Transcribed locally."""
+
+    enabled: bool = False
+    push_to_talk: str = "F10"
+    """Key (F1..F12) to hold while speaking."""
+    mic: str | None = None
+    """Substring of the input device name. None = the system default microphone."""
+    model: str = "base.en"
+    """faster-whisper model: tiny.en, base.en, small.en, ... (larger = slower, more accurate)."""
+    device: str = "cpu"
+    """cpu, or cuda (needs the CUDA 12 cuBLAS and cuDNN 9 libraries)."""
+    compute_type: str = "int8"
+    language: str | None = "en"
+    min_seconds: float = 0.3
+    """Shorter presses are ignored (accidental taps)."""
+    max_seconds: float = 15.0
+    preroll_seconds: float = 0.3
+    """Audio kept from just before the key went down, so the first word isn't clipped."""
+    answer_max_words: int = 30
+    """Word budget for replies to what the player said (commentary uses persona.max_words)."""
+
+
+@dataclass
 class McpConfig:
     """Settings for running the sidekick through an MCP client such as Claude Code."""
 
@@ -86,6 +110,7 @@ class SidekickConfig:
     model: ModelConfig = field(default_factory=ModelConfig)
     persona: PersonaConfig = field(default_factory=PersonaConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
+    voice_input: VoiceInputConfig = field(default_factory=VoiceInputConfig)
     mcp: McpConfig = field(default_factory=McpConfig)
 
 
