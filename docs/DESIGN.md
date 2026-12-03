@@ -1,14 +1,107 @@
 # Design notes
 
-Working document; to be filled in during design discussion.
+Working document. Status: **draft**, first milestone is the live sidekick.
 
 ## Goals
 - Let an AI see the game the user is playing, on demand and over time.
-- Support two modes: **coach** (evaluate performance, give feedback) and **sidekick** (commentary).
+- Two modes: **coach** (evaluate performance, give feedback) and **sidekick** (live commentary).
+- Build the sidekick first; the coach reuses the same capture and buffer pieces.
+
+## Why the sidekick is not just the MCP server
+
+MCP is request/response: the client (Claude Desktop, Claude Code) asks, the server answers. A server
+can't start a turn on its own, so it can't decide "that was a great play, say something". The
+sidekick therefore runs as its own process that decides *when* to talk and calls the Claude API
+itself. The MCP server stays the way for a chat client to look at the game on demand.
+
+```
+                 ┌──────────────────────── gamecoach (one Python package) ────────────────────────┐
+ game window ──► │ Capturer ──► FrameBuffer (ring, ~60 s) ──┬──► MCP server (on-demand tools)      │ ◄── Claude Desktop / Code
+                 │                                          └──► Sidekick loop                     │
+                 │                                                 Trigger ──► Commentator ──► Output │ ──► overlay / voice / log
+                 └────────────────────────────────────────────────────────────────────────────────┘
+                                                                        │
+                                                                        ▼
+                                                                Claude API (vision)
+```
+
+## Components
+
+### Capturer
+- Captures **one game window** (not the whole desktop) at a low steady rate, e.g. 2 fps.
+- Start with `mss` on the window's rectangle; add Windows Graphics Capture later for games that
+  render black under GDI-style capture (exclusive fullscreen, some DirectX titles).
+- Downscales on capture (e.g. 768 px wide) so frames are cheap to keep and to send.
+
+### FrameBuffer
+- Thread-safe ring buffer of `(timestamp, jpeg_bytes, small_thumbnail)` covering ~60 s.
+- Shared by the sidekick and the MCP server, so the MCP server can later offer
+  "last N seconds as K frames".
+
+### Trigger: deciding *when* to speak
+The main cost and quality lever: talk too often and it's noise (and money), too rarely and it's dead.
+Cheap local signals only, no model call:
+- **Scene change**: difference between consecutive thumbnails passes a threshold (menus, deaths,
+  loading screens, big fights).
+- **Sustained action**: high frame-to-frame motion for several seconds.
+- **Heartbeat**: if nothing has fired for N seconds (e.g. 45 s), take a look anyway.
+- **Hotkey**: the player presses a key to ask "what just happened?" / "what should I do?".
+- **Guard rails**: minimum gap between lines (e.g. 12 s) and an hourly budget cap.
+
+### Commentator
+- On a trigger, sends the last few frames (e.g. 3–4 spread over the last ~5 s) to Claude with:
+  - a stable system prompt (persona, game, style, length limit), prompt-cached;
+  - a short rolling memory: the last ~10 lines it said plus a running one-paragraph summary of
+    the session, so it doesn't repeat itself and can call back to earlier moments.
+- Asks for one short line, or an explicit "nothing worth saying" so it can stay quiet.
+- Runs async so capture never stalls while waiting on the API.
+
+### Model providers
+The commentator talks to a small `VisionModel` interface (`comment(frames, context) -> line`), with
+one adapter per provider:
+- **Anthropic Claude**: default, `claude-opus-5-5` at low effort for speed.
+- **OpenAI** and **Google Gemini**: adapters behind the same interface, chosen in config.
+Prompts, memory and triggers live above the interface, so switching providers is one config line.
+The MCP server side is already provider-neutral: any MCP-capable client can connect to it.
+
+### Output
+- **Voice (default)**: text-to-speech. Start with Windows' built-in voices (offline, free) behind a
+  `Speaker` interface so better voices (cloud TTS) can plug in later. Never talk over itself: a new
+  line waits for, or replaces, the one being spoken.
+- **Overlay (optional)**: an always-on-top, click-through, see-through caption box over the game.
+  Works with windowed/borderless games; exclusive fullscreen may hide it.
+- Both can run at once, and every line also goes to a log.
+
+### Config
+A TOML file: target window, persona, trigger thresholds, model, budget, output sinks. Later:
+per-game profiles (HUD regions, game-specific vocabulary).
+
+## First target: shooters / action games
+Fast pace changes the defaults:
+- Capture at ~4 fps; send 3–4 frames from the last ~2–3 s.
+- Short lines (≤ ~15 words) so voice finishes before the moment passes.
+- Minimum gap between lines ~8 s; scene-change trigger tuned for deaths, kills, round start/end.
+- **Staleness cut-off**: if the reply arrives more than ~4 s after the trigger, drop it rather than
+  comment on something long gone.
+- Later: HUD profiles (kill feed, health, ammo regions) for sharper, cheaper triggers.
+
+## Cost model (rough)
+Image input ≈ width × height / 750 tokens, so a 768×432 frame ≈ 450 tokens. Four frames plus
+prompt ≈ 2–2.5k input tokens per line. One line every ~20 s ≈ 180 calls/hour ≈ 450k input
+tokens/hour. At current list prices that is roughly **$2/hour on Claude Opus 5.5** and roughly
+**$0.05/hour on Claude Haiku 5.5**, before output tokens (small) and caching savings.
+
+## Privacy
+- Capture only the chosen game window, never the full desktop, in sidekick mode.
+- Frames go only to the Claude API; nothing is written to disk unless a debug flag is set.
+
+## Decisions
+- 2026-12-03: Build the live sidekick first.
+- 2026-12-03: Voice output by default; on-screen overlay as an option.
+- 2026-12-03: Model is configurable; Claude Opus 5.5 by default; OpenAI and Gemini supported via adapters.
+- 2026-12-03: Tune first for shooters / action games.
 
 ## Open questions
-- Capture source: whole monitor, a specific window, or a region? Fullscreen-exclusive games?
-- Video: rolling buffer of frames vs. clips vs. a live stream? How do clients consume it?
-- Push vs. pull: MCP is mostly request/response; how does a sidekick react to events?
-- Game-specific knowledge: per-game profiles, HUD regions, OCR, game APIs?
-- Cost/latency: frame rate, resolution, and token budget per minute of play.
+- Which shooter to test against first (and does it run windowed/borderless)?
+- Persona: hype caster, dry wit, supportive teammate? Probably several presets.
+- Should the sidekick also listen to game audio or the player's voice later?
