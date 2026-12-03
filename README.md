@@ -4,8 +4,8 @@ An [MCP](https://modelcontextprotocol.io) server that watches your screen while 
 assistant can see what's happening and either **coach** you (evaluate decisions, spot mistakes,
 suggest improvements) or ride along as a **sidekick** with live commentary.
 
-> Status: early scaffold. Today it can take on-demand screenshots. See [docs/DESIGN.md](docs/DESIGN.md)
-> for where it's headed.
+> Status: early. The MCP server takes on-demand screenshots of a monitor or a game window, and the
+> **live sidekick** watches your game and talks to you. See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Quick start
 
@@ -35,12 +35,37 @@ Add to `claude_desktop_config.json`:
 }
 ```
 
-## Tools
+## Live sidekick
+
+A separate program that watches your game window, decides when something worth reacting to happened
+(scene changes, sustained action, a periodic check-in, or you pressing **F9**), sends a few recent
+frames to a vision model, and speaks a short line out loud.
+
+```powershell
+# See which windows can be captured
+gamecoach-sidekick --list-windows
+# Free offline test run: no API calls, lines printed to the console
+gamecoach-sidekick --dry-run --no-voice --window "Counter-Strike"
+# The real thing (needs an Anthropic API key in ANTHROPIC_API_KEY)
+gamecoach-sidekick --window "Counter-Strike"
+```
+
+- **Models:** Claude Opus 5.5 by default (`--provider anthropic`), or `--provider openai` /
+  `--provider gemini` with `OPENAI_API_KEY` / `GEMINI_API_KEY`. Roughly $2 per hour of play on Opus
+  at the default pace.
+- **Output:** voice by default (Windows' built-in voices, `--list-voices`), plus an optional
+  on-screen caption with `--overlay`. Run the game in **borderless or windowed** mode: exclusive
+  fullscreen can hide the overlay and make captures come out black.
+- **Config:** copy [sidekick.example.toml](sidekick.example.toml) to `sidekick.toml` and run with
+  `--config sidekick.toml` to change the persona, game, thresholds and more.
+
+## MCP tools
 
 | Tool | What it does |
 | --- | --- |
 | `list_monitors` | Lists the displays available to capture. |
-| `screenshot` | Captures a monitor, downscaled to `max_width`, returned as a JPEG image. |
+| `list_windows` | Lists windows that can be captured. |
+| `screenshot` | Captures a monitor, or a window with `window_title`, returned as a JPEG image. |
 
 ## Development
 
@@ -51,8 +76,8 @@ ruff check .
 
 ## Privacy
 
-This server captures your screen. Captures are sent only to the MCP client you connect it to,
-and nothing is written to disk unless a future feature explicitly asks to.
+This project captures your screen. MCP captures go only to the MCP client you connect; sidekick
+frames go only to the model provider you configure. Nothing is written to disk.
 
 ## License
 

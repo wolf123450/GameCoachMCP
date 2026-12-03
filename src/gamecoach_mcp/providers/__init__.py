@@ -21,4 +21,8 @@ def create_model(provider: str, model: str | None = None, effort: str | None = N
         from .gemini_provider import GeminiModel
 
         return GeminiModel(model=model, effort=effort)
-    raise ValueError(f"unknown provider {provider!r}; expected anthropic, openai or gemini")
+    if provider == "fake":
+        from .fake_provider import FakeModel
+
+        return FakeModel(model=model, effort=effort)
+    raise ValueError(f"unknown provider {provider!r}; expected anthropic, openai, gemini or fake")

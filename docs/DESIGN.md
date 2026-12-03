@@ -93,7 +93,8 @@ tokens/hour. At current list prices that is roughly **$2/hour on Claude Opus 5.5
 
 ## Privacy
 - Capture only the chosen game window, never the full desktop, in sidekick mode.
-- Frames go only to the Claude API; nothing is written to disk unless a debug flag is set.
+- Frames go only to the configured model provider (Claude by default; OpenAI or Gemini if chosen,
+  with OpenAI storage turned off); nothing is written to disk unless a debug flag is set.
 
 ## Decisions
 - 2026-12-03: Build the live sidekick first.

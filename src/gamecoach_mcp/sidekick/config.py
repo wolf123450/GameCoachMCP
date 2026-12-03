@@ -22,13 +22,15 @@ class CaptureConfig:
 class TriggerConfig:
     scene_change_threshold: float = 0.25
     """Mean abs thumbnail difference (0..1) between consecutive frames that counts as a scene change."""
-    action_threshold: float = 0.06
+    action_threshold: float = 0.08
     """Per-frame motion (0..1) that counts as 'action'."""
     action_seconds: float = 3.0
     """How long motion must stay above action_threshold to fire."""
     heartbeat_seconds: float = 45.0
     min_gap_seconds: float = 8.0
-    max_lines_per_hour: int = 240
+    max_lines_per_hour: int = 180
+    hotkey: str | None = "F9"
+    """Key (F1..F12) that asks the sidekick to comment right now. None = disabled."""
 
 
 @dataclass

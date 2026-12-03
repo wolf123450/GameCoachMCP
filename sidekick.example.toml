@@ -1,0 +1,29 @@
+# Copy to sidekick.toml and adjust. Every setting is optional.
+# Run with:  gamecoach-sidekick --config sidekick.toml
+
+[capture]
+window_title = "Counter-Strike"   # part of the game window's title; omit for the whole primary monitor
+fps = 4
+max_width = 768
+
+[trigger]
+min_gap_seconds = 8
+heartbeat_seconds = 45
+hotkey = "F9"                       # press to ask "what just happened?"
+
+[model]
+provider = "anthropic"              # anthropic | openai | gemini | fake (free dry run)
+# model = "claude-opus-5-5"         # default depends on provider
+effort = "low"
+frames_per_comment = 4
+stale_after_seconds = 4
+
+[persona]
+name = "Sidekick"
+game = "Counter-Strike 2"
+max_words = 15
+
+[output]
+voice = true
+# voice_name = "Zira"               # see: gamecoach-sidekick --list-voices
+overlay = false                     # on-screen captions; needs a borderless/windowed game
