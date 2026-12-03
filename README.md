@@ -88,7 +88,9 @@ gamecoach-sidekick --window "Counter-Strike"
 
 ### Talking to the sidekick
 
-Hold **F10**, say something ("should I push or hold?", "what killed me?"), and let go. Your words
+Hold **F10**, say something ("should I push or hold?", "what killed me?"), and let go. A quick
+tap of the same key asks for a comment right away, like F9. Pressing it also cuts off whatever
+the sidekick is saying, so it doesn't talk over you (and the mic doesn't hear it). Your words
 are transcribed on your own PC with [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
 and sent to the sidekick along with what's on screen, and it answers out loud. Audio is only
 kept in memory while the key is held, and nothing is recorded otherwise.

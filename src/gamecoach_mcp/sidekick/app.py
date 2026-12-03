@@ -61,7 +61,12 @@ class Sidekick:
         if self.cfg.voice_input.enabled:
             from .voice_input import VoiceInput
 
-            voice = VoiceInput(self.cfg.voice_input, self._on_heard)
+            voice = VoiceInput(
+                self.cfg.voice_input,
+                self._on_heard,
+                on_start=self.outputs.interrupt,
+                on_tap=lambda: self.trigger.request(PLAYER_ASKED),
+            )
             tasks.append(asyncio.create_task(voice.run()))
         log.info("sidekick running with %s; %s", self.model.name, capturer.status)
         last_status = ""

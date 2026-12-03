@@ -152,6 +152,7 @@ class MicRecorder:
 
 class VoiceInput:
     """Push-to-talk: hold the key, speak, release; ``on_text(text)`` gets the transcript.
+    A quick tap calls ``on_tap`` instead (the sidekick uses it as "say something now").
 
     Runs as an asyncio task. Recording/transcription happen off the event loop."""
 
@@ -160,12 +161,14 @@ class VoiceInput:
         cfg: VoiceInputConfig,
         on_text: Callable[[str], None],
         on_start: Callable[[], None] | None = None,
+        on_tap: Callable[[], None] | None = None,
         transcriber: Transcriber | None = None,
         recorder: MicRecorder | None = None,
     ) -> None:
         self.cfg = cfg
         self.on_text = on_text
         self.on_start = on_start
+        self.on_tap = on_tap
         self.transcriber = transcriber or WhisperTranscriber(cfg)
         self.recorder = recorder or MicRecorder(cfg)
         self.status = "voice input starting"
@@ -213,8 +216,10 @@ class VoiceInput:
 
     def _released(self) -> None:
         audio = self.recorder.end()
-        if audio.size < WHISPER_RATE * self.cfg.min_seconds:
-            log.debug("push-to-talk too short (%.2fs); ignored", audio.size / WHISPER_RATE)
+        if audio.size < WHISPER_RATE * (self.cfg.min_seconds + self.cfg.preroll_seconds):
+            log.debug("push-to-talk tap (%.2fs)", audio.size / WHISPER_RATE)
+            if self.on_tap:
+                self.on_tap()
             return
         if self._busy:
             log.info("still transcribing the previous take; this one is dropped")

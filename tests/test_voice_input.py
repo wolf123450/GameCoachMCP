@@ -50,7 +50,7 @@ class _FakeTranscriber:
 
 
 async def test_push_to_talk_transcribes_on_release():
-    cfg = VoiceInputConfig(enabled=True, min_seconds=0.2)
+    cfg = VoiceInputConfig(enabled=True, min_seconds=0.2, preroll_seconds=0.3)
     rec = _FakeRecorder(cfg)
     heard: list[str] = []
     vi = VoiceInput(cfg, heard.append, transcriber=_FakeTranscriber("push or hold?"), recorder=rec)
@@ -62,17 +62,20 @@ async def test_push_to_talk_transcribes_on_release():
     assert heard == ["push or hold?"]
 
 
-async def test_short_tap_is_ignored():
+async def test_short_tap_is_a_request_not_a_take():
     cfg = VoiceInputConfig(enabled=True, min_seconds=0.3, preroll_seconds=0)
     rec = _FakeRecorder(cfg)
     fake = _FakeTranscriber("x")
-    vi = VoiceInput(cfg, lambda _t: None, transcriber=fake, recorder=rec)
+    taps: list[bool] = []
+    vi = VoiceInput(
+        cfg, lambda _t: None, on_tap=lambda: taps.append(True), transcriber=fake, recorder=rec
+    )
     rec.open()
     vi._pressed()
     rec.feed(0.1)
     vi._released()
     await asyncio.sleep(0.05)
-    assert fake.calls == 0
+    assert fake.calls == 0 and taps == [True]
 
 
 async def test_watch_key_press_and_release():
@@ -152,3 +155,40 @@ def test_vk_codes():
 
     with pytest.raises(ValueError):
         vk_code("Hyper")
+
+
+def test_echo_detection():
+    from gamecoach_mcp.sidekick.live import is_echo
+
+    spoken = ["Final: thirty-four elims, three deaths."]
+    assert is_echo("Final", spoken)
+    assert is_echo("three deaths.", spoken)
+    assert not is_echo("What do you think of my stats?", spoken)
+    assert not is_echo("", spoken)
+
+
+async def test_live_session_drops_its_own_voice():
+    session = LiveSession(_cfg())
+    await session.start(None)
+    try:
+        session._spoken = [(__import__("time").monotonic(), "Round one is yours.")]
+        session._press_overlapped = True
+        session._on_heard("round one")
+        assert session.stats["echo_dropped"] == 1 and session._said is None
+        session._on_heard("should I swap?")
+        assert session._said == "should I swap?"
+    finally:
+        await session.stop()
+
+
+def test_speaker_interrupt_cuts_and_drops_pending():
+    import threading
+
+    from gamecoach_mcp.sidekick import speaker
+
+    sp = speaker.Speaker.__new__(speaker.Speaker)
+    sp._cond = threading.Condition()
+    sp._interrupt = threading.Event()
+    sp._pending, sp._speaking = "next line", True
+    sp.interrupt()
+    assert sp._pending is None and sp._interrupt.is_set()

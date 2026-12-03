@@ -9,7 +9,8 @@ max_width = 768
 [trigger]
 min_gap_seconds = 8
 heartbeat_seconds = 45
-hotkey = "F9"                       # press to ask "what just happened?"
+hotkey = "F9"                       # press to ask "what just happened?"; "" turns it off
+                                    # (with voice input on, a tap of push-to-talk does the same)
 
 [model]
 provider = "anthropic"              # anthropic | openai | gemini | fake (free dry run)

@@ -55,6 +55,8 @@ class _SapiEngine:
 
         self._tts = comtypes.client.CreateObject("SAPI.SpVoice")
         self._queue: list[str] = []
+        self.interrupt_event: threading.Event | None = None
+        """Set by Speaker: when it is set, the line being spoken is cut off."""
 
     def getProperty(self, name: str) -> Any:
         if name == "voices":
@@ -84,14 +86,24 @@ class _SapiEngine:
 
     def runAndWait(self) -> None:
         queue, self._queue = self._queue, []
+        stop = self.interrupt_event
         for text in queue:
-            self._tts.Speak(text, 0)  # 0 = synchronous: returns when the line has been spoken
+            self._tts.Speak(text, _SVSF_ASYNC)
+            while not self._tts.WaitUntilDone(50):
+                if stop is not None and stop.is_set():
+                    self._tts.Speak("", _SVSF_ASYNC | _SVSF_PURGE)  # cut the line off
+                    self._tts.WaitUntilDone(500)
+                    return
 
     def endLoop(self) -> None:
         self._queue = []
 
     def stop(self) -> None:
         self._queue = []
+
+
+_SVSF_ASYNC = 1
+_SVSF_PURGE = 2
 
 
 def _sapi_rate(wpm: float) -> int:
@@ -147,6 +159,7 @@ class Speaker:
         self._pending: str | None = None
         self._speaking = False
         self._closed = False
+        self._interrupt = threading.Event()
         self._thread = threading.Thread(target=self._run, name="gamecoach-speaker", daemon=True)
         self._thread.start()
 
@@ -163,6 +176,13 @@ class Speaker:
                 log.debug("dropping pending line in favour of a newer one: %r", self._pending)
             self._pending = text
             self._cond.notify_all()
+
+    def interrupt(self) -> None:
+        """Stop talking now: cut off the current line and drop any pending one."""
+        with self._cond:
+            self._pending = None
+            if self._speaking:
+                self._interrupt.set()
 
     def busy(self) -> bool:
         with self._cond:
@@ -217,6 +237,8 @@ class Speaker:
             except Exception:
                 log.debug("could not read the current voice", exc_info=True)
             log.info("TTS voice: system default (%s)", current or "unknown")
+        if hasattr(engine, "interrupt_event"):
+            engine.interrupt_event = self._interrupt
         return engine
 
     def _run(self) -> None:
@@ -236,6 +258,7 @@ class Speaker:
                     text = self._pending
                     self._pending = None
                     self._speaking = engine is not None
+                    self._interrupt.clear()
                 if engine is None:
                     continue  # engine never started: drop lines silently (already logged)
                 try:

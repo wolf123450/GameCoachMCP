@@ -24,6 +24,23 @@ from .trigger import PLAYER_ASKED, PLAYER_REASONS, PLAYER_SAID, Trigger
 
 log = logging.getLogger("gamecoach.live")
 
+ECHO_WINDOW_SECONDS = 15.0
+"""A take recorded over the sidekick's own voice is checked against lines this recent."""
+
+
+def is_echo(heard: str, spoken: list[str]) -> bool:
+    """True if every word heard appears in one recently spoken line (the mic picked up the
+    speakers rather than the player)."""
+    words = _words(heard)
+    return bool(words) and any(words <= _words(line) for line in spoken)
+
+
+def _words(text: str) -> set[str]:
+    import re
+
+    return set(re.findall(r"[a-z0-9']+", text.lower()))
+
+
 ASK_COALESCE_SECONDS = 6.0
 """Hotkey presses while an earlier ask is still waiting for its answer are merged into it."""
 
@@ -52,10 +69,12 @@ class LiveSession:
         self._last_reason: str | None = None
         self._ask_open_since: float | None = None  # an ask is pending or awaiting its answer
         self._said: str | None = None
+        self._spoken: list[tuple[float, str]] = []
+        self._press_overlapped = False
         self.voice_input = None  # VoiceInput, when enabled
         self.stats = {
             "moments": 0, "spoken": 0, "dropped_late": 0, "discarded_old": 0,
-            "heard": 0, "asks_merged": 0,
+            "heard": 0, "asks_merged": 0, "echo_dropped": 0,
         }
 
     @property
@@ -78,7 +97,20 @@ class LiveSession:
         self._ask_open_since = now
         self.trigger.request(PLAYER_ASKED)
 
+    def _on_talk_start(self) -> None:
+        """Push-to-talk went down: stop talking over the player."""
+        self._press_overlapped = bool(self.outputs and self.outputs.busy())
+        if self.outputs:
+            self.outputs.interrupt()
+
     def _on_heard(self, text: str) -> None:
+        if self._press_overlapped:
+            now = time.monotonic()
+            recent = [line for t, line in self._spoken if now - t < ECHO_WINDOW_SECONDS]
+            if is_echo(text, recent):
+                self.stats["echo_dropped"] += 1
+                log.info("ignored %r: it was the sidekick's own voice", text)
+                return
         self.stats["heard"] += 1
         self._said = text
         self._ask_open_since = time.monotonic()
@@ -110,7 +142,12 @@ class LiveSession:
         if self.cfg.voice_input.enabled:
             from .voice_input import VoiceInput
 
-            self.voice_input = VoiceInput(self.cfg.voice_input, self._on_heard)
+            self.voice_input = VoiceInput(
+                self.cfg.voice_input,
+                self._on_heard,
+                on_start=self._on_talk_start,
+                on_tap=self._on_hotkey,
+            )
             self._tasks.append(asyncio.create_task(self.voice_input.run()))
         await asyncio.sleep(0.5)  # let the first frames arrive so status is meaningful
         return self.status
@@ -200,6 +237,8 @@ class LiveSession:
                     "Respond faster: fewer words of thought, then call say."
                 )
         self.outputs.say(line)
+        self._spoken = [(t, s) for t, s in self._spoken if now - t < ECHO_WINDOW_SECONDS]
+        self._spoken.append((now, line))
         self.trigger.spoke(now)
         self._last_moment_t = None
         self._last_reason = None

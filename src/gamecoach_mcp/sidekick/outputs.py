@@ -72,6 +72,17 @@ class MultiOutput:
             except Exception:
                 log.exception("%s.say failed", type(out).__name__)
 
+    def interrupt(self) -> None:
+        """Cut off whatever is being said (outputs that support it)."""
+        for out in self.outputs:
+            stop = getattr(out, "interrupt", None)
+            if stop is None:
+                continue
+            try:
+                stop()
+            except Exception:
+                log.exception("%s.interrupt failed", type(out).__name__)
+
     def busy(self) -> bool:
         for out in self.outputs:
             try:

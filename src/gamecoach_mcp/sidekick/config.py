@@ -84,9 +84,9 @@ class VoiceInputConfig:
     compute_type: str = "int8"
     language: str | None = "en"
     min_seconds: float = 0.3
-    """Shorter presses are ignored (accidental taps)."""
+    """Shorter presses count as a tap: "say something now", like the trigger hotkey."""
     max_seconds: float = 15.0
-    preroll_seconds: float = 0.3
+    preroll_seconds: float = 0.5
     """Audio kept from just before the key went down, so the first word isn't clipped."""
     answer_max_words: int = 30
     """Word budget for replies to what the player said (commentary uses persona.max_words)."""
