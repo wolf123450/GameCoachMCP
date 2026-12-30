@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -10,7 +13,9 @@ from mcp.server.mcpserver import Image, MCPServer
 
 from . import capture
 from .env import REPO_ROOT
-from .sidekick.config import SidekickConfig, load_config
+from .sidekick.config import IndicatorConfig, SidekickConfig, load_config
+
+log = logging.getLogger("gamecoach.server")
 
 mcp = MCPServer("gamecoach")
 
@@ -39,6 +44,33 @@ def _live():
     return _session
 
 
+_indicator = None  # Indicator, created on first use
+_indicator_lock = threading.Lock()
+
+
+def _cues():
+    global _indicator
+    with _indicator_lock:
+        if _indicator is None:
+            from .sidekick.indicator import Indicator
+
+            try:
+                cfg = _config().indicator
+            except Exception:  # start_watching reports it; a screenshot still works
+                log.warning("bad config; using the default indicator settings", exc_info=True)
+                cfg = IndicatorConfig()
+            _indicator = Indicator(cfg)
+        return _indicator
+
+
+def _cue(method: str, *args) -> None:
+    """Call an Indicator method. Telling the player must never break the tool itself."""
+    try:
+        getattr(_cues(), method)(*args)
+    except Exception:
+        log.warning("indicator %s failed", method, exc_info=True)
+
+
 @mcp.tool()
 def list_monitors() -> list[dict]:
     """List the monitors available for capture (index 0 is all monitors combined)."""
@@ -61,10 +93,29 @@ def screenshot(monitor: int = 1, max_width: int = 1280, window_title: str | None
     whose title contains it (case-insensitive) instead; see list_windows for titles.
     """
     if window_title:
-        data = capture.grab_window(window_title, max_width=max_width)
+        data, area = capture.grab_window_with_area(window_title, max_width=max_width)
     else:
-        data = capture.grab(monitor=monitor, max_width=max_width)
+        data, area = capture.grab_with_area(monitor=monitor, max_width=max_width)
+    _cue("screenshot_taken", area)  # after the capture; returns without waiting
     return Image(data=data, format="jpeg")
+
+
+@mcp.tool()
+def set_indicator_position(position: str) -> str:
+    """Move the on-screen "GameCoach is watching" badge and screenshot notice, when the player
+    asks. position: top-left, top-center, top-right, bottom-left, bottom-center, bottom-right,
+    or "default" to go back to the configured one. Applies at once and is remembered."""
+    cues = _cues()
+    try:
+        saved = cues.set_position(None if position.strip().lower() == "default" else position)
+    except ValueError as e:
+        return f"Not moved: {e}."
+    msg = f"Indicator position is now {cues.position}."
+    if not saved:
+        msg += " It could not be saved, so it only lasts until the server restarts."
+    if not cues.cfg.badge and not cues.cfg.flash:
+        msg += " The badge and the flash are both turned off in sidekick.toml."
+    return msg
 
 
 @mcp.tool()
@@ -72,7 +123,26 @@ async def start_watching(window_title: str | None = None) -> str:
     """Start the live sidekick: capture the game window (title substring; omit for the whole
     primary monitor) and watch for moments worth commenting on. Lines you pass to `say` are
     spoken aloud to the player. Then loop on wait_for_moment."""
-    return f"Watching. Capture status: {await _live().start(window_title)}"
+    session = _live()
+    _cue("show_watching", session.capture_area)
+    try:
+        status = await session.start(window_title)
+    except BaseException:
+        await asyncio.shield(asyncio.ensure_future(_end_watching(session)))
+        raise
+    if session.capturer is None or not session.capturer.running:
+        await _end_watching(session)
+        return f"Not watching: {status}"
+    return f"Watching. Capture status: {status}"
+
+
+async def _end_watching(session) -> dict | None:
+    """Stop the session; the badge goes only once nothing is capturing any more."""
+    try:
+        return await session.stop()
+    finally:
+        if not session.running:
+            _cue("hide_watching")
 
 
 @mcp.tool()
@@ -171,7 +241,7 @@ async def stop_watching() -> str:
     game_summary."""
     if _session is None or not _session.running:
         return "Not watching."
-    stats = await _session.stop()
+    stats = await _end_watching(_session)
     return (
         f"Stopped. Stats: {stats}. Call game_summary for the after-game recap "
         f"({stats['highlights']} highlights kept)."
@@ -190,7 +260,11 @@ def sidekick(window_title: str = "", game: str = "") -> str:
 
 
 def main() -> None:
-    mcp.run()
+    try:
+        mcp.run()
+    finally:
+        if _indicator is not None:
+            _indicator.close()
 
 
 if __name__ == "__main__":

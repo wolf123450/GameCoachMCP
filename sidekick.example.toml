@@ -33,6 +33,14 @@ tts = "auto"                        # kokoro (neural; pip install -e ".[tts]") |
 # kokoro_threads = 2                # CPU threads for speech; low so the game keeps its cores
 overlay = false                     # on-screen captions; needs a borderless/windowed game
 
+[indicator]                         # so you can tell when the coach looks at your screen
+sound = true                        # camera-shutter sound on each screenshot
+flash = true                        # short "GameCoach took a screenshot" notice
+badge = true                        # "GameCoach is watching" while watching
+position = "top-center"             # top-left | top-center | top-right | bottom-left |
+                                    # bottom-center | bottom-right (of the captured screen/window)
+volume = 0.3                        # shutter volume, 0 to 1
+
 [voice_input]                       # push-to-talk; needs: pip install -e ".[voice]"
 enabled = false
 push_to_talk = "F10"                # hold while you talk; Mouse4/Mouse5 work too. The game

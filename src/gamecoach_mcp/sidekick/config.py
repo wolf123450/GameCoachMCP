@@ -131,6 +131,51 @@ class SummaryConfig:
     """Highlight frames sent to the model for the recap."""
 
 
+POSITIONS = (
+    "top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right",
+)
+
+
+def normalize_position(value: object) -> str:
+    """"Top Left", "top_left", "top-centre", "bottom" and the like to a preset name."""
+    if isinstance(value, str):
+        name = "-".join(value.lower().replace("_", " ").replace("-", " ").split())
+        name = name.replace("centre", "center").replace("middle", "center")
+        if name in ("top", "bottom"):
+            name = f"{name}-center"
+        if name in POSITIONS:
+            return name
+    raise ValueError(f"unknown position {value!r}; use one of: {', '.join(POSITIONS)}")
+
+
+@dataclass
+class IndicatorConfig:
+    """How the player can tell the coach is looking at the screen. Independent of [output]."""
+
+    sound: bool = True
+    """Shutter sound when the screenshot tool captures."""
+    flash: bool = True
+    """Short on-screen toast when the screenshot tool captures."""
+    badge: bool = True
+    """"GameCoach is watching" badge while watching."""
+    position: str = "top-center"
+    """One of POSITIONS, relative to the captured monitor or game window."""
+    volume: float = 0.3
+    """Shutter volume, 0 (silent) to 1."""
+
+    def __post_init__(self) -> None:
+        for name in ("sound", "flash", "badge"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"[indicator] {name} must be true or false")  # noqa: TRY004
+        volume = self.volume
+        if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not 0 <= volume <= 1:
+            raise ValueError(f"[indicator] volume must be a number from 0 to 1, not {volume!r}")
+        try:
+            self.position = normalize_position(self.position)
+        except ValueError as e:
+            raise ValueError(f"[indicator] {e}") from None
+
+
 @dataclass
 class SidekickConfig:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
@@ -141,6 +186,7 @@ class SidekickConfig:
     voice_input: VoiceInputConfig = field(default_factory=VoiceInputConfig)
     mcp: McpConfig = field(default_factory=McpConfig)
     summary: SummaryConfig = field(default_factory=SummaryConfig)
+    indicator: IndicatorConfig = field(default_factory=IndicatorConfig)
 
 
 def _build(cls: type, data: dict[str, Any]) -> Any:

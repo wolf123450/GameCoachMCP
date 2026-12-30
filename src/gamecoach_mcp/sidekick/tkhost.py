@@ -1,0 +1,333 @@
+"""One Tk thread for every on-screen window, and click-through windows that live on it.
+
+Tk is not thread-safe, and several Tk interpreters on different threads are fragile, so the
+caption overlay, the screenshot toast and the watching badge all share one hidden root on one
+daemon thread. Other threads hand it work with ``submit``; only that thread touches Tk.
+
+Each window is mapped once, fully transparent, and from then on only shown or hidden through its
+alpha, so it is never re-activated and never takes focus from the game.
+"""
+
+from __future__ import annotations
+
+import atexit
+import ctypes
+import gc
+import logging
+import queue
+import sys
+import threading
+import tkinter as tk
+from collections.abc import Callable
+from concurrent.futures import Future
+from typing import Any
+
+from ..capture import _ensure_dpi_aware
+
+log = logging.getLogger("gamecoach.output")
+
+_POLL_MS = 50
+_JOIN_TIMEOUT = 5.0
+
+_GWL_EXSTYLE = -20
+_WS_EX_TOPMOST = 0x00000008
+_WS_EX_TRANSPARENT = 0x00000020
+_WS_EX_TOOLWINDOW = 0x00000080
+_WS_EX_LAYERED = 0x00080000
+_WS_EX_NOACTIVATE = 0x08000000
+_WS_EX_APPWINDOW = 0x00040000
+_HWND_TOPMOST = -1
+_SWP_NOSIZE, _SWP_NOMOVE, _SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
+_WDA_EXCLUDEFROMCAPTURE = 0x11
+
+_CLOSE = object()
+
+
+# --- Win32 -------------------------------------------------------------------------------------
+
+
+def _user32() -> Any:
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+    u.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    u.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+    u.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+    u.SetWindowPos.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+    ]
+    u.SetWindowDisplayAffinity.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    return u
+
+
+def _set_click_through(hwnd: int) -> None:
+    """Make the toplevel layered, click-through, non-activating and hidden from the taskbar."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    u = _user32()
+    style = u.GetWindowLongPtrW(hwnd, _GWL_EXSTYLE)
+    style |= (
+        _WS_EX_LAYERED | _WS_EX_TRANSPARENT | _WS_EX_TOOLWINDOW | _WS_EX_NOACTIVATE
+        | _WS_EX_TOPMOST
+    )
+    style &= ~_WS_EX_APPWINDOW
+    u.SetWindowLongPtrW(hwnd, _GWL_EXSTYLE, style)
+
+
+def _exclude_from_capture(hwnd: int) -> bool:
+    """Ask Windows to leave the window out of screen captures (Windows 10 2004 and later)."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    return bool(_user32().SetWindowDisplayAffinity(hwnd, _WDA_EXCLUDEFROMCAPTURE))
+
+
+def _raise_topmost(hwnd: int) -> None:
+    """Put the window back on top of the topmost band without activating it."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    _user32().SetWindowPos(
+        hwnd, _HWND_TOPMOST, 0, 0, 0, 0, _SWP_NOSIZE | _SWP_NOMOVE | _SWP_NOACTIVATE
+    )
+
+
+def _foreground_window() -> int:
+    if sys.platform != "win32":
+        return 0
+    try:
+        return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+    except Exception:
+        log.debug("GetForegroundWindow failed", exc_info=True)
+        return 0
+
+
+def _restore_foreground(previous: int, ours: int) -> None:
+    """If mapping a window took the foreground, hand it straight back (e.g. to the game)."""
+    if sys.platform != "win32" or not previous or previous == ours:
+        return
+    try:
+        if _foreground_window() != previous:
+            ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(previous))
+    except Exception:
+        log.debug("could not restore the foreground window", exc_info=True)
+
+
+# --- The Tk thread -----------------------------------------------------------------------------
+
+
+class TkHost:
+    """A daemon thread running a hidden Tk root. ``submit(fn)`` calls ``fn(root)`` on it."""
+
+    def __init__(self) -> None:
+        self._queue: queue.Queue[Any] = queue.Queue()
+        self._lock = threading.Lock()
+        self._closed = False
+        self._root: Any = None
+        self._windows: list[ClickThroughWindow] = []
+        self._thread = threading.Thread(target=self._run, name="gamecoach-ui", daemon=True)
+        self._thread.start()
+
+    @property
+    def alive(self) -> bool:
+        return not self._closed and self._thread.is_alive()
+
+    def submit(self, fn: Callable[[Any], Any]) -> Future:
+        """Queue ``fn(root)`` and return at once. The future fails if Tk is not available."""
+        future: Future = Future()
+        with self._lock:
+            if self._closed:
+                future.set_exception(RuntimeError("the UI thread is not running"))
+            else:
+                self._queue.put((fn, future))
+        return future
+
+    def post(self, fn: Callable[[Any], Any], what: str) -> None:
+        """Like submit, for fire-and-forget work: a failure is logged."""
+
+        def report(future: Future) -> None:
+            if not future.cancelled() and future.exception() is not None:
+                log.warning("could not %s", what, exc_info=future.exception())
+
+        self.submit(fn).add_done_callback(report)
+
+    def window(
+        self, title: str, bg: str, *, exclude_from_capture: bool = False
+    ) -> ClickThroughWindow:
+        """A new hidden window. Call on the UI thread, add widgets, then ``map()`` it."""
+        win = ClickThroughWindow(self._root, title, bg, exclude_from_capture)
+        self._windows.append(win)
+        return win
+
+    def discard(self, win: ClickThroughWindow) -> None:
+        """Destroy one window (on the UI thread)."""
+        if win in self._windows:
+            self._windows.remove(win)
+        win.destroy()
+
+    def shutdown(self) -> None:
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                self._queue.put(_CLOSE)
+        if self._thread.is_alive() and threading.current_thread() is not self._thread:
+            self._thread.join(timeout=_JOIN_TIMEOUT)
+            if self._thread.is_alive():
+                log.warning("UI thread did not stop within %.0fs", _JOIN_TIMEOUT)
+
+    def _run(self) -> None:
+        try:
+            _ensure_dpi_aware()  # so window positions are in the same pixels as captures
+            self._root = tk.Tk()
+            self._root.withdraw()
+            self._root.title("GameCoach host")
+            self._root.report_callback_exception = lambda *exc: log.warning(
+                "UI callback failed", exc_info=exc
+            )
+            self._root.after(0, self._poll)
+            self._root.mainloop()
+        except Exception as e:
+            log.warning("on-screen windows are unavailable: %s", e, exc_info=True)
+            self._finish(e)
+        else:
+            self._finish(RuntimeError("the UI thread stopped"))
+
+    def _finish(self, error: Exception) -> None:
+        """Release everything Tk on this thread, so nothing is finalised on another one."""
+        with self._lock:
+            self._closed = True
+        while not self._queue.empty():
+            item = self._queue.get_nowait()
+            if item is not _CLOSE:
+                item[1].set_exception(error)
+        for win in list(self._windows):
+            self.discard(win)
+        if self._root is not None:
+            try:
+                self._root.destroy()
+            except Exception:
+                log.debug("could not destroy the Tk root", exc_info=True)
+            self._root = None
+        gc.collect()
+
+    def _poll(self) -> None:
+        try:
+            while True:
+                item = self._queue.get_nowait()
+                if item is _CLOSE:
+                    self._root.quit()
+                    return
+                fn, future = item
+                try:
+                    future.set_result(fn(self._root))
+                except Exception as e:  # noqa: BLE001 - handed to the caller
+                    future.set_exception(e)
+        except queue.Empty:
+            pass
+        self._root.after(_POLL_MS, self._poll)
+
+
+class ClickThroughWindow:
+    """A borderless, topmost, click-through window. UI thread only."""
+
+    def __init__(self, root: Any, title: str, bg: str, exclude_from_capture: bool) -> None:
+        self.hwnd = 0
+        self.widgets: dict[str, Any] = {}  # kept here so destroy() releases them too
+        self._exclude = exclude_from_capture
+        self._warned = False
+        self.top: Any = tk.Toplevel(root)
+        self.top.withdraw()
+        self.top.title(title)
+        self.top.overrideredirect(True)
+        self.top.configure(bg=bg)
+        self.top.attributes("-topmost", True)
+
+    def map(self) -> None:
+        """Map the window once, invisible. The Win32 wrapper gets its non-activating and
+        click-through styles before that where it already exists, and again afterwards."""
+        top = self.top
+        top.attributes("-alpha", 0.0)
+        top.update_idletasks()
+        self.apply_styles()
+        previous = _foreground_window()
+        top.deiconify()
+        top.update_idletasks()
+        top.attributes("-alpha", 0.0)
+        self.apply_styles()
+        # Tk activates a toplevel when it first maps it (asynchronously); give focus back.
+        for delay in (0, 50, 200):
+            top.after(delay, lambda: _restore_foreground(previous, self.hwnd))
+
+    def apply_styles(self) -> None:
+        """Cheap; repeated on each show in case Tk rebuilt the wrapper window."""
+        try:
+            self.hwnd = int(self.top.wm_frame(), 16)
+        except (TypeError, ValueError):
+            self.hwnd = 0
+        try:
+            _set_click_through(self.hwnd)
+        except Exception:
+            log.exception("could not make the window click-through")
+        if not self._exclude:
+            return
+        try:
+            ok = _exclude_from_capture(self.hwnd)
+        except Exception:
+            log.debug("SetWindowDisplayAffinity failed", exc_info=True)
+            ok = False
+        if not ok and not self._warned:
+            self._warned = True
+            log.warning("Windows could not hide this indicator from captures; it may show up")
+
+    def size(self, widget: Any) -> tuple[int, int]:
+        self.top.update_idletasks()
+        return widget.winfo_reqwidth(), widget.winfo_reqheight()
+
+    def place(self, x: int, y: int, width: int, height: int) -> None:
+        self.top.geometry(f"{width}x{height}+{x}+{y}")
+
+    def show(self, alpha: float) -> None:
+        self.apply_styles()
+        self.top.attributes("-alpha", alpha)
+        self.raise_()
+
+    def raise_(self) -> None:
+        try:
+            _raise_topmost(self.hwnd)
+        except Exception:
+            log.exception("could not raise the window")
+
+    def hide(self) -> None:
+        if self.top is not None:
+            self.top.attributes("-alpha", 0.0)
+
+    def destroy(self) -> None:
+        top, self.top = self.top, None
+        self.widgets.clear()
+        if top is not None:
+            try:
+                top.destroy()
+            except Exception:
+                log.debug("could not destroy the window", exc_info=True)
+
+
+_host: TkHost | None = None
+_host_lock = threading.Lock()
+
+
+def shared_host() -> TkHost:
+    """The process-wide UI thread, started on first use (and again if it failed)."""
+    global _host
+    with _host_lock:
+        if _host is None or not _host.alive:
+            _host = TkHost()
+        return _host
+
+
+def shutdown_shared_host() -> None:
+    global _host
+    with _host_lock:
+        host, _host = _host, None
+    if host is not None:
+        host.shutdown()
+
+
+atexit.register(shutdown_shared_host)

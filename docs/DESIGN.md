@@ -74,6 +74,12 @@ The MCP server side is already provider-neutral: any MCP-capable client can conn
   Works with windowed/borderless games; exclusive fullscreen may hide it.
 - Both can run at once, and every line also goes to a log.
 
+### Indicator
+The player must be able to tell when their screen is looked at: a shutter sound and toast per
+screenshot, a badge while watching. One UI thread (`tkhost.py`) owns a hidden Tk root; the caption
+overlay, toast and badge are click-through windows on it. Toast and badge use
+`SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` so the model never sees them.
+
 ### Config
 A TOML file: target window, persona, trigger thresholds, model, budget, output sinks. Later:
 per-game profiles (HUD regions, game-specific vocabulary).

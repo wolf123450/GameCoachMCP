@@ -86,6 +86,26 @@ gamecoach-sidekick --window "Counter-Strike"
   `.env` file in the project folder. Choose the provider with `--provider anthropic|openai|gemini`.
 - **Output:** voice by default (`--list-voices`), plus on-screen captions with `--overlay`.
 
+### Knowing when it is looking
+
+You can always tell when the coach sees your screen:
+
+- **Screenshot:** each time the `screenshot` tool captures, you hear a quiet shutter click and see
+  "GameCoach took a screenshot" for about a second. This happens after the capture.
+- **Watching:** from `start_watching` until `stop_watching`, a small "GameCoach is watching" badge
+  with a red dot stays on screen. The standalone program shows it while it runs.
+
+Both sit at the top centre of the captured monitor or game window. Say "move it to the top left"
+(or any of top/bottom with left/center/right) and the coach calls `set_indicator_position`; the
+choice applies at once and is remembered in `.indicator_state.json`. Ask it to go back to the
+default, or delete that file, to use the `position` from `sidekick.toml` again.
+
+The notices are click-through, never take focus and are hidden from screen captures (Windows 10
+version 2004 or later; this also hides them from recording and streaming software). Like the
+captions, they are usually invisible over exclusive-fullscreen games, though the sound still plays.
+Turn each one off, or change the volume, under `[indicator]` in `sidekick.toml`. These settings are
+separate from `[output]`. Windows only; on other systems nothing is shown.
+
 ### A better voice (Kokoro)
 
 Out of the box the sidekick speaks with a Windows voice. For a much more natural one, install
@@ -162,6 +182,7 @@ the `GAMECOACH_CONFIG` environment variable.
 | `keep_highlight` | Keeps a frame of the last moment, with a note, for the after-game summary. |
 | `game_summary` | Returns the session's highlight frames, labelled, for writing the recap. |
 | `stop_watching` | Stops the sidekick and reports stats. Highlights stay for `game_summary`. |
+| `set_indicator_position` | Moves the watching badge and screenshot notice. |
 
 Prompt: `sidekick(window_title, game)` turns the connected model into the live sidekick.
 
@@ -175,8 +196,13 @@ ruff check .
 ## Privacy
 
 This project captures your screen. MCP captures go only to the MCP client you connect; sidekick
-frames go only to the model provider you configure. Nothing is written to disk except
-after-game recaps (text only) in `summaries/`.
+frames go only to the model provider you configure. No captured image is written to disk. The
+server writes after-game recaps (text only) in `summaries/`, and the indicator position you chose
+in `.indicator_state.json`.
+
+By default you are told when your screen is captured: a sound and notice for each screenshot, and
+a badge while watching (see [Knowing when it is looking](#knowing-when-it-is-looking)). If you turn
+those off under `[indicator]`, captures happen silently.
 
 ## License
 

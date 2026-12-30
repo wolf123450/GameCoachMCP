@@ -16,6 +16,7 @@ from .commentator import Commentator
 from .config import SidekickConfig, load_config
 from .highlights import SESSION_END, Highlight, HighlightReel, summary_guide, summary_path
 from .hotkey import watch_hotkey
+from .indicator import Indicator
 from .outputs import build_outputs
 from .trigger import PLAYER_ASKED, PLAYER_REASONS, PLAYER_SAID, Trigger
 
@@ -56,6 +57,8 @@ class Sidekick:
         loop = asyncio.get_running_loop()
         capturer = Capturer(self.cfg.capture, self.buffer, lambda f: self._on_frame(loop, f))
         capturer.start()
+        indicator = Indicator(self.cfg.indicator)
+        indicator.show_watching(lambda: capturer.area)
         tasks: list[asyncio.Task] = []
         if self.cfg.trigger.hotkey:
             tasks.append(asyncio.create_task(
@@ -102,6 +105,7 @@ class Sidekick:
             for task in tasks:
                 task.cancel()
             capturer.stop()
+            indicator.close()
             last = self.buffer.latest()
             if last is not None:
                 self.highlights.add(Highlight(last.t, last.jpeg, SESSION_END))
