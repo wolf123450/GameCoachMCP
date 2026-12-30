@@ -55,7 +55,7 @@ class Draggable:
         self._moved = True
         _, _, width, height = self.win.rect
         x, y = clamp(self._bounds(), left + dx, top + dy, width, height)
-        self.win.place_now(x, y, width, height)
+        self.win.place(x, y, width, height)
 
     def _release(self, x: int, y: int) -> None:
         self._motion(x, y)

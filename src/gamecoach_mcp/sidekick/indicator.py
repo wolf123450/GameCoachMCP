@@ -78,10 +78,11 @@ FOLLOW_MS = 500
 DRAG_TIMEOUT_MS = 120_000
 """Drag mode ends by itself after this long without a drop."""
 
-TEXT_LEAD_SECONDS = 15.0
-"""Added because a separate voice starts speaking some seconds after the text shows."""
-TEXT_CHARS_PER_SECOND = 15
-TEXT_MIN_SECONDS, TEXT_MAX_SECONDS = 4.0, 90.0
+TEXT_LEAD_SECONDS = 30.0
+"""Added because the player is busy playing, and a separate voice starts some seconds later. The
+close button removes the text sooner."""
+TEXT_CHARS_PER_SECOND = 10
+TEXT_MIN_SECONDS, TEXT_MAX_SECONDS = 4.0, 180.0
 _TEXT_WIDTH_FRACTION, _TEXT_HEIGHT_FRACTION = 0.45, 0.3
 """The most of the captured width and height the text pop-up may cover."""
 _TEXT_MAX_CHARS = 2000
