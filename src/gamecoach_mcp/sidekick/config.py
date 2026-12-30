@@ -161,6 +161,9 @@ def check_offset(value: object) -> float:
     return float(value)
 
 
+TEXT_SIZE_MIN, TEXT_SIZE_MAX = 8, 72
+
+
 @dataclass
 class IndicatorConfig:
     """How the player can tell the coach is looking at the screen. Independent of [output]."""
@@ -195,7 +198,7 @@ class IndicatorConfig:
         if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not 0 <= volume <= 1:
             raise ValueError(f"[indicator] volume must be a number from 0 to 1, not {volume!r}")
         size = self.text_size
-        if isinstance(size, bool) or not isinstance(size, (int, float)) or not 8 <= size <= 72:
+        if isinstance(size, bool) or not isinstance(size, (int, float)) or not TEXT_SIZE_MIN <= size <= TEXT_SIZE_MAX:
             raise ValueError(f"[indicator] text_size must be a number from 8 to 72, not {size!r}")
         for prefix in ("", "text_"):
             try:

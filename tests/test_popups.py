@@ -10,7 +10,7 @@ import pytest
 from faketk import FakeTk, FakeWidget, install, wait_for
 
 from gamecoach_mcp import capture, server
-from gamecoach_mcp.sidekick import indicator, placement, shutter, tkhost
+from gamecoach_mcp.sidekick import chatbox, indicator, placement, shutter, tkhost
 from gamecoach_mcp.sidekick.config import IndicatorConfig, load_config
 from gamecoach_mcp.sidekick.placement import Custom, Preset
 
@@ -201,9 +201,9 @@ def test_a_preset_replaces_a_dragged_place(make, tmp_path):
 
 
 def test_reading_time_is_bounded():
-    assert indicator.text_seconds("hi") == 34
-    assert indicator.text_seconds("x" * 150) == 45
-    assert indicator.text_seconds("x" * 5000) == 180
+    assert chatbox.text_seconds("hi") == 34
+    assert chatbox.text_seconds("x" * 150) == 45
+    assert chatbox.text_seconds("x" * 5000) == 180
 
 
 def test_text_shows_replaces_and_hides(make, fake_tk):
@@ -226,8 +226,8 @@ def test_text_shows_replaces_and_hides(make, fake_tk):
 
 
 def test_text_expires_and_a_new_one_restarts_the_clock(make, monkeypatch):
-    monkeypatch.setattr(indicator, "TEXT_MIN_SECONDS", 0.3)
-    monkeypatch.setattr(indicator, "TEXT_LEAD_SECONDS", 0)
+    monkeypatch.setattr(chatbox, "TEXT_MIN_SECONDS", 0.3)
+    monkeypatch.setattr(chatbox, "TEXT_LEAD_SECONDS", 0)
     ind = make()
     ind.show_text("one")
     ind.show_text("two")
@@ -421,8 +421,8 @@ def test_screenshot_during_drag_keeps_the_sample_up(make, monkeypatch):
 
 
 def test_text_during_drag_is_shown_and_stays_after(make, monkeypatch):
-    monkeypatch.setattr(indicator, "TEXT_MIN_SECONDS", 0.3)
-    monkeypatch.setattr(indicator, "TEXT_LEAD_SECONDS", 0)
+    monkeypatch.setattr(chatbox, "TEXT_MIN_SECONDS", 0.3)
+    monkeypatch.setattr(chatbox, "TEXT_LEAD_SECONDS", 0)
     ind = make()
     ind.start_drag()
     ind.show_text("Push now")
@@ -453,7 +453,7 @@ def test_a_click_that_takes_focus_gives_it_back(make, fake_tk, monkeypatch):
     ind.start_drag()
     settle(ind)
     hwnd = win("badge").hwnd
-    assert wait_for(lambda: not win("done").pending - {ind._drag_job, ind._drag_raise_job})  # mapping is over
+    assert wait_for(lambda: not win("done").pending - {ind._drag_mode.timeout_job, ind._drag_mode.raise_job})  # mapping is over
     monkeypatch.setattr(tkhost, "_foreground_window", lambda: hwnd)
     fake_tk["restore"].clear()
     fire(ind, "badge", PRESS)
@@ -544,8 +544,8 @@ def test_position_tool_with_popup(served):
 
 def test_new_tools_are_registered_and_windows_ignored():
     names = {t.name for t in asyncio.run(server.mcp.list_tools())}
-    assert {"show_text", "move_popups", "finish_moving_popups"} <= names
-    assert {"GameCoach text", "GameCoach done"} <= capture.IGNORED_TITLES
+    assert {"show_text", "show_chat", "move_popups", "finish_moving_popups"} <= names
+    assert {"GameCoach text", "GameCoach done", "GameCoach history", "GameCoach chat"} <= capture.IGNORED_TITLES
 
 
 # ---- found in review ---------------------------------------------------------------------------
@@ -613,7 +613,7 @@ def test_popups_come_back_in_front_of_a_clicked_game(make, fake_tk, monkeypatch)
     assert wait_for(lambda: fake_tk["raise"].count(ind._wins["text"].hwnd) >= 3)
     ind.show_text("")
     settle(ind)
-    assert ind._text_raise_job is None
+    assert ind.chat_box.raiser is None
 
 
 def test_a_drag_starts_where_the_window_really_is(make, monkeypatch, caplog):
@@ -649,7 +649,7 @@ def test_the_x_closes_the_text_and_only_the_x_takes_clicks(make):
     assert close.rect == (x + width - side - 3, y + 3, side, side)
     fire(ind, "close", RELEASE)
     assert win("text").alpha == win("close").alpha == 0.0
-    assert not close.interactive and ind._text_job is None
+    assert not close.interactive and ind.chat_box.expiry is None
     ind.show_text("again")
     settle(ind)
     assert close.interactive and win("close").alpha > 0

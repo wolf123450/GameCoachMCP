@@ -59,8 +59,13 @@ def _cues():
             except Exception:  # start_watching reports it; a screenshot still works
                 log.warning("bad config; using the default indicator settings", exc_info=True)
                 cfg = IndicatorConfig()
-            _indicator = Indicator(cfg)
+            _indicator = Indicator(cfg, find_game=capture.front_window)
         return _indicator
+
+
+def _for_game(cues) -> str:
+    """Which game a change was remembered for, as the end of a tool's answer."""
+    return f" This is remembered for {cues.game}." if cues.game else ""
 
 
 def _cue(method: str, *args) -> None:
@@ -93,10 +98,12 @@ def screenshot(monitor: int = 1, max_width: int = 1280, window_title: str | None
     whose title contains it (case-insensitive) instead; see list_windows for titles.
     """
     if window_title:
-        data, area = capture.grab_window_with_area(window_title, max_width=max_width)
+        data, win = capture.grab_window_with_info(window_title, max_width=max_width)
+        area, title = win.region, win.title
     else:
         data, area = capture.grab_with_area(monitor=monitor, max_width=max_width)
-    _cue("screenshot_taken", area)  # after the capture; returns without waiting
+        title = None
+    _cue("screenshot_taken", area, title)  # after the capture; returns without waiting
     return Image(data=data, format="jpeg")
 
 
@@ -108,7 +115,8 @@ def set_indicator_position(
     lower"). To let them drag pop-ups with the mouse instead, use move_popups.
 
     position: top-left, top-center, top-right, bottom-left, bottom-center, bottom-right, or
-    "default" to go back to the configured place; leave it empty to keep the current one.
+    "default" to go back to the configured place and size; leave it empty to keep the current one.
+    A preset keeps the size the player gave the pop-up.
     offset_percent (0 to 40) moves it away from the top or bottom edge by that share of the
     screen height, for example to clear a row of game icons.
     popup: empty or "indicator" for the "GameCoach is watching" badge and screenshot notice,
@@ -122,6 +130,8 @@ def set_indicator_position(
         return f"Not moved: {e}."
     if not saved:
         msg += " It could not be saved, so it only lasts until the server restarts."
+    else:
+        msg += _for_game(cues)
     which = popup.strip().lower() or "indicator"
     if which == "indicator" and not cues.cfg.badge and not cues.cfg.flash:
         msg += " The badge and the flash are both turned off in sidekick.toml."
@@ -131,32 +141,95 @@ def set_indicator_position(
 
 
 @mcp.tool()
-def show_text(text: str) -> str:
+def show_text(text: str, player_said: str = "") -> str:
     """Show your words to the player in a text pop-up on screen. Use it when another voice is
     speaking for you (for example in a voice call), with the same text you are about to say, or
-    when the player asks to see something written. It does not speak: `say` does that. New text
-    replaces the old; empty text hides the pop-up. It stays up for a time that fits its length
-    (34 s to 3 min) or until the player clicks its X, works whether or not you are watching, and returns at once."""
+    when the player asks to see something written. It does not speak: `say` does that. Pass in
+    player_said what the player just said that you are replying to, so that the chat history reads
+    as a conversation (once per thing they said; leave it out if they said nothing). New text
+    replaces the old; empty text hides the pop-up (the history is kept). It stays up for a time
+    that fits its length (34 s to 3 min) or until the player clicks its X; its other button opens
+    the chat history, where it stays until closed. Works whether or not you are watching, and
+    returns at once."""
     try:
-        seconds = _cues().show_text(text)
+        cues = _cues()
+        seconds = cues.show_text(text, player_said)
     except Exception:
         log.warning("could not show the text", exc_info=True)
         return "Not shown: the pop-up failed; see the server log."
     if seconds is None:
-        if not _cues().cfg.text:
-            return "Not shown: the text pop-up is turned off ([indicator] text in sidekick.toml)."
-        return "Not shown: on-screen pop-ups only work on Windows."
-    return f"Showing it for {seconds:.0f} s." if seconds else "Text pop-up hidden."
+        return _no_text_popup(cues)
+    if not seconds:
+        return "Text pop-up hidden."
+    if cues.history_open:
+        return "Added to the chat history, which is open on screen."
+    return f"Showing it for {seconds:.0f} s."
+
+
+@mcp.tool()
+def show_chat(show: bool = True) -> str:
+    """Open the chat history on screen: the player's and your messages from this server run. Use
+    it when the player asks to see the chat, what was said before, or a text they closed or
+    missed. It stays open until they close it (X), go back to the small pop-up (the other button),
+    or you call this with show=False, which takes the chat and text off the screen."""
+    try:
+        cues = _cues()
+        result = cues.show_chat(show)
+    except Exception:
+        log.warning("could not show the chat", exc_info=True)
+        return "Not done: the chat failed; see the server log."
+    if result is None:
+        return _no_text_popup(cues)
+    if not result:
+        return "Not opened: drag mode is on. Call finish_moving_popups first."
+    return "Chat history opened." if show else "Chat closed."
+
+
+def _no_text_popup(cues) -> str:
+    if not cues.cfg.text:
+        return "Not shown: the text pop-up is turned off ([indicator] text in sidekick.toml)."
+    return "Not shown: on-screen pop-ups only work on Windows."
+
+
+@mcp.tool()
+def set_text_size(size: float | str) -> str:
+    """Change the text size of the text pop-up and chat history, when the player asks ("make the
+    text bigger"). This is the size of the letters, not of the box: for that they use the grips in
+    move_popups.
+
+    size: "bigger" or "smaller" (one step), a number from 8 to 72 (points on a 1080p screen; it
+    grows with the resolution; the usual is 20), or "default" for the size in sidekick.toml.
+    Applies at once and is remembered."""
+    try:
+        cues = _cues()
+        saved = cues.set_text_size(size)
+        msg = f"Text size is now {cues.text_size:g}."
+    except ValueError as e:
+        return f"Not changed: {e}."
+    except Exception:
+        log.warning("could not change the text size", exc_info=True)
+        return "Not changed: see the server log."
+    if not saved:
+        msg += " It could not be saved, so it only lasts until the server restarts."
+    else:
+        msg += _for_game(cues)
+    if not cues.cfg.text:
+        msg += " The text pop-up is turned off in sidekick.toml."
+    return msg
 
 
 @mcp.tool()
 def move_popups() -> str:
-    """Start drag mode, when the player wants to move the pop-ups themselves ("let me move the
-    pop-ups"). The watching badge, screenshot notice and text pop-up appear with sample content
-    and the player drags each with the mouse; places are saved as they are dropped. It ends when
-    they click Done, when you call finish_moving_popups, or after 2 minutes without a drag."""
+    """Start drag mode, when the player wants to move or resize the pop-ups themselves ("let me
+    move the pop-ups", "make the badge smaller"). The watching badge, screenshot notice and text
+    pop-up appear with sample content; the player drags each with the mouse, or pulls the grip in
+    its bottom right corner to resize it (the text pop-up's grip sets its largest width and
+    height). Places and sizes are saved as they are let go. It ends when they click Done, when you
+    call finish_moving_popups, or after 2 minutes without a drag. The chat history has its own grip
+    whenever it is open."""
     try:
-        kinds = _cues().start_drag()
+        cues = _cues()
+        kinds = cues.start_drag()
     except Exception:
         log.warning("could not start drag mode", exc_info=True)
         kinds = ()
@@ -168,15 +241,16 @@ def move_popups() -> str:
     off = [name for name in ("badge", "toast", "text") if name not in kinds]
     note = f" Turned off in sidekick.toml, so not shown: {', '.join(off)}." if off else ""
     return (
-        "Drag mode is on. Tell the player to drag each pop-up where they want it (their game "
-        f"must show a mouse cursor, so they may need to open a menu) and then click Done.{note}"
+        "Drag mode is on. Tell the player to drag each pop-up where they want it, or pull its "
+        "bottom right corner to resize it (their game must show a mouse cursor, so they may need "
+        f"to open a menu), and then click Done.{note}{_for_game(cues)}"
     )
 
 
 @mcp.tool()
 def finish_moving_popups() -> str:
-    """End drag mode and keep the pop-ups where they were dropped, when the player says they are
-    done and has not clicked Done."""
+    """End drag mode and keep the pop-ups' places and sizes, when the player says they are done
+    and has not clicked Done."""
     try:
         ended = _cues().finish_drag()
     except Exception:
@@ -185,6 +259,40 @@ def finish_moving_popups() -> str:
     if not ended:
         return "Drag mode was not on (the player may have clicked Done already)."
     return "Drag mode ended; the pop-ups stay where they were put."
+
+
+@mcp.tool()
+def popup_layouts(forget: str = "", use_for_new_games: bool = False) -> str:
+    """List the games that have their own pop-up layout (places, sizes, text size) and say which
+    game's is in use. Layouts work by themselves: the game is recognised by its window title, and
+    moving, resizing or set_text_size changes the layout of the game in use only. A game without
+    one uses the shared layout until something is changed in it.
+
+    forget: a game's window title as listed here; deletes its layout, so it uses the shared one.
+    use_for_new_games: True makes the layout in use the shared one."""
+    msg = []
+    try:
+        cues = _cues()
+        saved = True
+        if forget.strip():
+            name, saved = cues.forget_game(forget)
+            msg.append(f"{name} no longer has a layout of its own.")
+        if use_for_new_games:
+            saved = cues.layouts.share_current() and saved
+            msg.append("Games without a layout of their own now use the current one.")
+        if not saved:
+            msg.append("It could not be saved, so it only lasts until the server restarts.")
+        games = cues.layouts.games
+        msg.append(f"Games with their own layout: {', '.join(games) or 'none yet'}.")
+        if cues.game is None:
+            msg.append("No game recognised yet, so the shared layout is in use.")
+        elif cues.game in games:
+            msg.append(f"In use now: {cues.game}.")
+        else:
+            msg.append(f"In use now: the shared layout, for {cues.game}.")
+    except ValueError as e:
+        return f"Nothing changed: {e}. Call this without arguments for the list."
+    return " ".join(msg)
 
 
 @mcp.tool()
@@ -222,7 +330,7 @@ def _spawn(coro) -> asyncio.Task:
 
 async def _start(session, window_title: str | None) -> str:
     async with _watch_lock:
-        _cue("show_watching", session.capture_area)
+        _cue("show_watching", session.capture_area, session.capture_title)
         try:
             status = await session.start(window_title)
         except BaseException:

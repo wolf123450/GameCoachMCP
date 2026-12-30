@@ -15,3 +15,7 @@ sidekick.toml
 captures/
 summaries/
 models/
+.claude/worktrees/
+# The coach's notes about your games stay on your computer.
+games/
+*-handoff.md

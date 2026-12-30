@@ -350,11 +350,12 @@ class ClickThroughWindow:
         motion: MouseHandler | None = None,
         release: MouseHandler | None = None,
         cursor: str = "",
+        wheel: Callable[[int], None] | None = None,
     ) -> None:
         """Take mouse input with these handlers, or with none go back to click-through. The
         window never activates; should a click still give it the focus, the focus goes back."""
         handlers = (press, motion, release)
-        self.interactive = any(handlers)
+        self.interactive = any(handlers) or wheel is not None
         self.top.configure(cursor=cursor)
         if self.interactive:
             self._focus_owner = _foreground_window()
@@ -363,6 +364,11 @@ class ClickThroughWindow:
                 self.top.unbind(event)
             else:
                 self.top.bind(event, self._mouse_callback(event, handler))
+        # Windows sends the wheel here only if it scrolls inactive windows, and games may keep it.
+        if wheel is None:
+            self.top.unbind("<MouseWheel>")
+        else:
+            self.top.bind("<MouseWheel>", lambda e: wheel(e.delta))
         self.apply_styles()
 
     def _mouse_callback(self, event: str, handler: MouseHandler) -> Callable[[Any], None]:

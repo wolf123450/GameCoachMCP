@@ -81,14 +81,43 @@ overlay, toast, badge and text pop-up are click-through windows on it. All but t
 use `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` so the model never sees them.
 
 - **Modules**: `indicator.py` (what each pop-up shows and when), `placement.py` (where it goes and
-  the state file, no Tk), `drag.py` (mouse dragging), `tkhost.py` (thread, windows, Win32 styles).
+  size arithmetic, no Tk), `layout.py` (the state file, no Tk),
+  `gamelayouts.py` (which game's layout is in use, no Tk), `notices.py` (how the badge, toast
+  and Done button look at a scale), `textfit.py` (size limits and cutting text to fit),
+  `dragmode.py` (drag mode), `drag.py` (the move and resize gestures), `tkhost.py` (thread, windows,
+  Win32 styles), `chatbox.py` (the text pop-up and history: states, buttons, timers),
+  `chatpanel.py` (drawing and scrolling the history), `chatlog.py` (the messages, no Tk),
+  `theme.py` (colours).
 - **Text pop-up** (`show_text`): for a coach whose voice comes from another app, so it is separate
   from `say` and the `[output]` settings. Height is bounded by cutting the text until Tk's measured
-  height fits.
+  height fits; trial cuts are measured on a label that is never shown, so they do not flicker.
+- **Chat history** (`show_chat`, or the pop-up's history button): at most 200 messages in memory,
+  never on disk. The pop-up is hidden, compact (click-through text plus two small button windows) or
+  history (one interactive window, under the same buttons). The panel is drawn on one canvas, so no
+  widget can take the keyboard focus; header and footer are drawn over the messages to clip them.
+  Scroll position is remembered as the message at the top plus a distance into it, so new and
+  dropped messages do not move what is being read. The panel uses the text pop-up's place; a dragged
+  place is a fraction of the free room, so the larger box always covers the compact one. A failure
+  while drawing hides every chat window, so none is left taking clicks.
+- **Sizes**: independent of places. The badge and toast have a scale factor (fonts, padding and dot
+  together; limited to what fits the captured area). The text pop-up and history have a maximum
+  width and height as shares of the captured area; in drag mode the text window is that whole box,
+  otherwise it shrinks to the words. Resizing keeps the top left corner, so the spot is saved along
+  with the size; for the history that is a spot of its own, forgotten when the text pop-up moves.
+  Sizes being pulled are held apart from the saved ones until the grip is let go. The history's
+  reading position is a message plus a share of its height, so a new wrap width or text size does
+  not move it. `set_text_size` changes the letters only.
 - **Places**: each pop-up has a preset (position plus offset) or a dragged spot. A dragged spot is
   stored as a fraction of the free room (area minus pop-up size), so 0.5 stays centred whatever the
   text length or resolution, and it is always inside the area. The state file holds one entry per
   pop-up; bad entries fall back one by one, and the first one-position format still loads.
+- **Layout per game** (`gamelayouts.py`): the state file holds a shared layout plus whole layouts by
+  window title. A game copies the shared one at its first change, so later changes elsewhere do not
+  move it. The executable name would survive title changes, but Path of Exile 1 and 2 share theirs.
+  The game is the watched window's, else the captured one's, else the frontmost window among the
+  known titles (checked before a pop-up is shown, so it is right after a restart too). The game in
+  use counts as known even without a layout; otherwise an older game behind it would win. No
+  switching in drag mode, so every drop is saved for one game.
 - **Drag mode**: removes only `WS_EX_TRANSPARENT`; `WS_EX_NOACTIVATE` stays, so the game keeps the
   keyboard. Should a click still activate our window, the focus is handed back. The windows' own
   `interactive` flag decides the styles, so a later `show` cannot undo it mid-drag. When the badge

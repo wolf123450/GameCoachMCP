@@ -11,10 +11,10 @@ class RecordingIndicator:
     def __init__(self):
         self.calls: list[tuple] = []
 
-    def screenshot_taken(self, area=None):
+    def screenshot_taken(self, area=None, title=None):
         self.calls.append(("screenshot_taken", area))
 
-    def show_watching(self, area=None):
+    def show_watching(self, area=None, title=None):
         self.calls.append(("show_watching",))
 
     def hide_watching(self):
