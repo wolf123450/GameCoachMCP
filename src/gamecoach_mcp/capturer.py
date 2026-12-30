@@ -33,6 +33,7 @@ class Capturer:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._status = "stopped"
+        self._area: dict | None = None
         self._win: capture.WindowInfo | None = None
         self._next_find = 0.0
         self._next_rect = 0.0
@@ -40,6 +41,11 @@ class Capturer:
     @property
     def status(self) -> str:
         return self._status
+
+    @property
+    def area(self) -> dict | None:
+        """The rectangle of the last grab; None for the primary monitor or no window yet."""
+        return self._area
 
     @property
     def running(self) -> bool:
@@ -113,6 +119,7 @@ class Capturer:
     def _tick(self, sct) -> None:
         region = self._region()
         if region is False:
+            self._area = None
             return
         frame = capture.make_frame(region, self.cfg.max_width, self.cfg.jpeg_quality, sct=sct)
         name = self._win.title if self._win is not None else "primary monitor"
@@ -120,6 +127,7 @@ class Capturer:
             self._status = f"capturing primary monitor {frame.width}x{frame.height}"
         else:
             self._status = f"capturing {name!r} {region['width']}x{region['height']}"
+        self._area = region
         self.buffer.append(frame)
         if self.on_frame is not None:
             self.on_frame(frame)

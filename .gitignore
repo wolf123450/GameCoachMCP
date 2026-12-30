@@ -9,6 +9,8 @@ build/
 .ruff_cache/
 .env
 sidekick.toml
+.indicator_state.json
+.indicator_state.json.tmp
 .claude/settings.local.json
 captures/
 summaries/

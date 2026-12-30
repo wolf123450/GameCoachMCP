@@ -74,6 +74,26 @@ The MCP server side is already provider-neutral: any MCP-capable client can conn
   Works with windowed/borderless games; exclusive fullscreen may hide it.
 - Both can run at once, and every line also goes to a log.
 
+### Indicator
+The player must be able to tell when their screen is looked at: a shutter sound and toast per
+screenshot, a badge while watching. One UI thread (`tkhost.py`) owns a hidden Tk root; the caption
+overlay, toast, badge and text pop-up are click-through windows on it. All but the caption overlay
+use `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` so the model never sees them.
+
+- **Modules**: `indicator.py` (what each pop-up shows and when), `placement.py` (where it goes and
+  the state file, no Tk), `drag.py` (mouse dragging), `tkhost.py` (thread, windows, Win32 styles).
+- **Text pop-up** (`show_text`): for a coach whose voice comes from another app, so it is separate
+  from `say` and the `[output]` settings. Height is bounded by cutting the text until Tk's measured
+  height fits.
+- **Places**: each pop-up has a preset (position plus offset) or a dragged spot. A dragged spot is
+  stored as a fraction of the free room (area minus pop-up size), so 0.5 stays centred whatever the
+  text length or resolution, and it is always inside the area. The state file holds one entry per
+  pop-up; bad entries fall back one by one, and the first one-position format still loads.
+- **Drag mode**: removes only `WS_EX_TRANSPARENT`; `WS_EX_NOACTIVATE` stays, so the game keeps the
+  keyboard. Should a click still activate our window, the focus is handed back. The windows' own
+  `interactive` flag decides the styles, so a later `show` cannot undo it mid-drag. When the badge
+  is dropped, pop-ups that were stacked under it are saved where they are so they do not jump.
+
 ### Config
 A TOML file: target window, persona, trigger thresholds, model, budget, output sinks. Later:
 per-game profiles (HUD regions, game-specific vocabulary).

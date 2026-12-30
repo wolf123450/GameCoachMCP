@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -10,7 +13,9 @@ from mcp.server.mcpserver import Image, MCPServer
 
 from . import capture
 from .env import REPO_ROOT
-from .sidekick.config import SidekickConfig, load_config
+from .sidekick.config import IndicatorConfig, SidekickConfig, load_config
+
+log = logging.getLogger("gamecoach.server")
 
 mcp = MCPServer("gamecoach")
 
@@ -39,6 +44,33 @@ def _live():
     return _session
 
 
+_indicator = None  # Indicator, created on first use
+_indicator_lock = threading.Lock()
+
+
+def _cues():
+    global _indicator
+    with _indicator_lock:
+        if _indicator is None:
+            from .sidekick.indicator import Indicator
+
+            try:
+                cfg = _config().indicator
+            except Exception:  # start_watching reports it; a screenshot still works
+                log.warning("bad config; using the default indicator settings", exc_info=True)
+                cfg = IndicatorConfig()
+            _indicator = Indicator(cfg)
+        return _indicator
+
+
+def _cue(method: str, *args) -> None:
+    """Call an Indicator method. Telling the player must never break the tool itself."""
+    try:
+        getattr(_cues(), method)(*args)
+    except Exception:
+        log.warning("indicator %s failed", method, exc_info=True)
+
+
 @mcp.tool()
 def list_monitors() -> list[dict]:
     """List the monitors available for capture (index 0 is all monitors combined)."""
@@ -61,10 +93,98 @@ def screenshot(monitor: int = 1, max_width: int = 1280, window_title: str | None
     whose title contains it (case-insensitive) instead; see list_windows for titles.
     """
     if window_title:
-        data = capture.grab_window(window_title, max_width=max_width)
+        data, area = capture.grab_window_with_area(window_title, max_width=max_width)
     else:
-        data = capture.grab(monitor=monitor, max_width=max_width)
+        data, area = capture.grab_with_area(monitor=monitor, max_width=max_width)
+    _cue("screenshot_taken", area)  # after the capture; returns without waiting
     return Image(data=data, format="jpeg")
+
+
+@mcp.tool()
+def set_indicator_position(
+    position: str = "", offset_percent: float | None = None, popup: str = ""
+) -> str:
+    """Move an on-screen pop-up to a preset place, when the player names one ("top left", "a bit
+    lower"). To let them drag pop-ups with the mouse instead, use move_popups.
+
+    position: top-left, top-center, top-right, bottom-left, bottom-center, bottom-right, or
+    "default" to go back to the configured place; leave it empty to keep the current one.
+    offset_percent (0 to 40) moves it away from the top or bottom edge by that share of the
+    screen height, for example to clear a row of game icons.
+    popup: empty or "indicator" for the "GameCoach is watching" badge and screenshot notice,
+    "text" for the text pop-up of show_text, or "all". Applies at once and is remembered."""
+    cues = _cues()
+    try:
+        reset = position.strip().lower() == "default"
+        saved = cues.set_position(None if reset else position, offset_percent, popup)
+        msg = f"{cues.describe(popup)}."
+    except ValueError as e:
+        return f"Not moved: {e}."
+    if not saved:
+        msg += " It could not be saved, so it only lasts until the server restarts."
+    which = popup.strip().lower() or "indicator"
+    if which == "indicator" and not cues.cfg.badge and not cues.cfg.flash:
+        msg += " The badge and the flash are both turned off in sidekick.toml."
+    if which == "text" and not cues.cfg.text:
+        msg += " The text pop-up is turned off in sidekick.toml."
+    return msg
+
+
+@mcp.tool()
+def show_text(text: str) -> str:
+    """Show your words to the player in a text pop-up on screen. Use it when another voice is
+    speaking for you (for example in a voice call), with the same text you are about to say, or
+    when the player asks to see something written. It does not speak: `say` does that. New text
+    replaces the old; empty text hides the pop-up. It stays up for a time that fits its length
+    (34 s to 3 min) or until the player clicks its X, works whether or not you are watching, and returns at once."""
+    try:
+        seconds = _cues().show_text(text)
+    except Exception:
+        log.warning("could not show the text", exc_info=True)
+        return "Not shown: the pop-up failed; see the server log."
+    if seconds is None:
+        if not _cues().cfg.text:
+            return "Not shown: the text pop-up is turned off ([indicator] text in sidekick.toml)."
+        return "Not shown: on-screen pop-ups only work on Windows."
+    return f"Showing it for {seconds:.0f} s." if seconds else "Text pop-up hidden."
+
+
+@mcp.tool()
+def move_popups() -> str:
+    """Start drag mode, when the player wants to move the pop-ups themselves ("let me move the
+    pop-ups"). The watching badge, screenshot notice and text pop-up appear with sample content
+    and the player drags each with the mouse; places are saved as they are dropped. It ends when
+    they click Done, when you call finish_moving_popups, or after 2 minutes without a drag."""
+    try:
+        kinds = _cues().start_drag()
+    except Exception:
+        log.warning("could not start drag mode", exc_info=True)
+        kinds = ()
+    if not kinds:
+        return (
+            "Drag mode did not start: it needs Windows and at least one pop-up turned on under "
+            "[indicator] in sidekick.toml."
+        )
+    off = [name for name in ("badge", "toast", "text") if name not in kinds]
+    note = f" Turned off in sidekick.toml, so not shown: {', '.join(off)}." if off else ""
+    return (
+        "Drag mode is on. Tell the player to drag each pop-up where they want it (their game "
+        f"must show a mouse cursor, so they may need to open a menu) and then click Done.{note}"
+    )
+
+
+@mcp.tool()
+def finish_moving_popups() -> str:
+    """End drag mode and keep the pop-ups where they were dropped, when the player says they are
+    done and has not clicked Done."""
+    try:
+        ended = _cues().finish_drag()
+    except Exception:
+        log.warning("could not end drag mode", exc_info=True)
+        return "Drag mode could not be ended; see the server log."
+    if not ended:
+        return "Drag mode was not on (the player may have clicked Done already)."
+    return "Drag mode ended; the pop-ups stay where they were put."
 
 
 @mcp.tool()
@@ -72,7 +192,62 @@ async def start_watching(window_title: str | None = None) -> str:
     """Start the live sidekick: capture the game window (title substring; omit for the whole
     primary monitor) and watch for moments worth commenting on. Lines you pass to `say` are
     spoken aloud to the player. Then loop on wait_for_moment."""
-    return f"Watching. Capture status: {await _live().start(window_title)}"
+    task = _spawn(_start(_live(), window_title))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        task.cancel()  # it cleans up by itself, still holding the lock
+        raise
+
+
+# Starting and stopping run one at a time, each in a task of its own that owns the lock. A tool
+# call the client cancels therefore cannot leave a half-finished stop behind that hides the badge
+# of the next start, or capture running without a badge.
+_watch_lock = asyncio.Lock()
+_watch_tasks: set[asyncio.Task] = set()
+
+
+def _spawn(coro) -> asyncio.Task:
+    task = asyncio.ensure_future(coro)
+    _watch_tasks.add(task)
+
+    def done(t: asyncio.Task) -> None:
+        _watch_tasks.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            log.debug("start or stop failed", exc_info=t.exception())
+
+    task.add_done_callback(done)
+    return task
+
+
+async def _start(session, window_title: str | None) -> str:
+    async with _watch_lock:
+        _cue("show_watching", session.capture_area)
+        try:
+            status = await session.start(window_title)
+        except BaseException:
+            await _end_watching(session)
+            raise
+        if session.capturer is None or not session.capturer.running:
+            await _end_watching(session)
+            return f"Not watching: {status}"
+        return f"Watching. Capture status: {status}"
+
+
+async def _stop() -> dict | None:
+    async with _watch_lock:
+        if _session is None or not _session.running:
+            return None
+        return await _end_watching(_session)
+
+
+async def _end_watching(session) -> dict:
+    """Stop the session; the badge goes only once nothing is capturing any more."""
+    try:
+        return await session.stop()
+    finally:
+        if not session.running:
+            _cue("hide_watching")
 
 
 @mcp.tool()
@@ -169,9 +344,9 @@ def game_summary(max_frames: int = 12, whole_session: bool = False) -> list:
 async def stop_watching() -> str:
     """Stop the live sidekick and report session stats. The highlights stay available to
     game_summary."""
-    if _session is None or not _session.running:
+    stats = await asyncio.shield(_spawn(_stop()))
+    if stats is None:
         return "Not watching."
-    stats = await _session.stop()
     return (
         f"Stopped. Stats: {stats}. Call game_summary for the after-game recap "
         f"({stats['highlights']} highlights kept)."
@@ -190,7 +365,11 @@ def sidekick(window_title: str = "", game: str = "") -> str:
 
 
 def main() -> None:
-    mcp.run()
+    try:
+        mcp.run()
+    finally:
+        if _indicator is not None:
+            _indicator.close()
 
 
 if __name__ == "__main__":

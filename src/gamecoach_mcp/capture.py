@@ -175,7 +175,11 @@ def list_windows() -> list[WindowInfo]:
     return out
 
 
-IGNORED_TITLES = frozenset({"Program Manager", "NVIDIA GeForce Overlay", "GameCoach overlay"})
+IGNORED_TITLES = frozenset({
+    "Program Manager", "NVIDIA GeForce Overlay",
+    "GameCoach overlay", "GameCoach badge", "GameCoach toast", "GameCoach text",
+    "GameCoach done", "GameCoach close", "GameCoach host",
+})
 """Desktop/system overlay windows that are never the game."""
 
 
@@ -259,18 +263,34 @@ def make_frame(region: dict | None, max_width: int, quality: int, sct=None) -> F
 
 def grab(monitor: int = 1, max_width: int = 1280, quality: int = 80) -> bytes:
     """Capture one monitor, downscale it to max_width, and return JPEG bytes."""
+    return grab_with_area(monitor, max_width, quality)[0]
+
+
+def grab_with_area(
+    monitor: int = 1, max_width: int = 1280, quality: int = 80
+) -> tuple[bytes, dict | None]:
+    """Like grab, plus the captured rectangle (None for all monitors combined)."""
     with new_mss() as sct:
         if not 0 <= monitor < len(sct.monitors):
             raise ValueError(f"monitor {monitor} not found; have 0..{len(sct.monitors) - 1}")
-        return make_frame(sct.monitors[monitor], max_width, quality, sct=sct).jpeg
+        region = sct.monitors[monitor]
+        jpeg = make_frame(region, max_width, quality, sct=sct).jpeg
+        return jpeg, dict(region) if monitor else None
 
 
 def grab_window(title_substring: str, max_width: int = 1280, quality: int = 80) -> bytes:
     """Capture the window whose title contains title_substring and return JPEG bytes."""
+    return grab_window_with_area(title_substring, max_width, quality)[0]
+
+
+def grab_window_with_area(
+    title_substring: str, max_width: int = 1280, quality: int = 80
+) -> tuple[bytes, dict]:
+    """Like grab_window, plus the captured rectangle."""
     win = find_window(title_substring)
     if win is None:
         raise ValueError(
             f"no visible window with {title_substring!r} in its title; "
             "use list_windows to see what is open (minimized windows are skipped)"
         )
-    return make_frame(win.region, max_width, quality).jpeg
+    return make_frame(win.region, max_width, quality).jpeg, win.region
