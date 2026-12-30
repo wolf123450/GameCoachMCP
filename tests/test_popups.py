@@ -201,14 +201,14 @@ def test_a_preset_replaces_a_dragged_place(make, tmp_path):
 
 
 def test_reading_time_is_bounded():
-    assert indicator.text_seconds("hi") == 19
-    assert indicator.text_seconds("x" * 150) == 25
-    assert indicator.text_seconds("x" * 5000) == 90
+    assert indicator.text_seconds("hi") == 34
+    assert indicator.text_seconds("x" * 150) == 45
+    assert indicator.text_seconds("x" * 5000) == 180
 
 
 def test_text_shows_replaces_and_hides(make, fake_tk):
     ind = make()
-    assert ind.show_text("  Rotate   to B\nnow  ") == 19
+    assert ind.show_text("  Rotate   to B\nnow  ") == 34
     settle(ind)
     text = win("text")
     assert label("text").opts["text"] == "Rotate to B now"
@@ -249,7 +249,7 @@ def test_long_text_is_cut_to_the_height_limit(make, monkeypatch):
     monkeypatch.setattr(FakeWidget, "chars_per_line", 40)
     ind = make()
     words = " ".join(f"word{i}" for i in range(2000))
-    assert ind.show_text(words) == 90
+    assert ind.show_text(words) == 180
     settle(ind)
     shown = label("text").opts["text"]
     assert shown.endswith("\u2026") and words.startswith(shown[:-1])
@@ -503,7 +503,7 @@ def served(make, monkeypatch):
 
 def test_show_text_tool(served):
     ind = served()
-    assert server.show_text("Nice one") == "Showing it for 19 s."
+    assert server.show_text("Nice one") == "Showing it for 34 s."
     settle(ind)
     assert win("text").alpha == indicator._TEXT_ALPHA
     assert server.show_text("") == "Text pop-up hidden."
@@ -675,3 +675,13 @@ def test_the_x_steps_aside_in_drag_mode_and_never_outlives_the_text(make, monkey
     assert wait_for(lambda: win("text").alpha == 0.0)
     settle(ind)
     assert not close.interactive and win("close").alpha == 0.0
+
+
+def test_a_new_position_is_applied_before_anything_can_raise_the_window():
+    calls = []
+    win = object.__new__(tkhost.ClickThroughWindow)
+    win.top = SimpleNamespace(
+        geometry=calls.append, update_idletasks=lambda: calls.append("applied")
+    )
+    win.place(5, 6, 70, 80)
+    assert calls == ["70x80+5+6", "applied"]

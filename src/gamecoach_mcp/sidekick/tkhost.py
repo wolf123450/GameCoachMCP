@@ -380,12 +380,10 @@ class ClickThroughWindow:
         return run
 
     def place(self, x: int, y: int, width: int, height: int) -> None:
+        """Move there at once. Tk would wait until it is idle, which it is not during a drag, and
+        raising the window before that makes Tk forget the new position."""
         self.rect = (x, y, width, height)
         self.top.geometry(f"{width}x{height}+{x}+{y}")
-
-    def place_now(self, x: int, y: int, width: int, height: int) -> None:
-        """Like place, without waiting for Tk to be idle, which it is not during a drag."""
-        self.place(x, y, width, height)
         self.top.update_idletasks()
 
     def origin(self) -> tuple[int, int]:

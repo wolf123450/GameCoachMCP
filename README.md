@@ -116,7 +116,7 @@ When another voice app speaks for the coach, the coach can put the same words on
 (cutting very long text with an ellipsis), takes at most about half the width and a third of the
 height, and grows with the captured resolution. New text replaces the old. Click the **X** in
 its corner to remove it; only the X takes clicks, the rest is click-through. Otherwise it stays for
-15 seconds plus one second per 15 characters, at most 90 seconds. It works whether or not the coach
+30 seconds plus one second per 10 characters, at most 3 minutes. It works whether or not the coach
 is watching and does not depend on `[output]`. `say` is unchanged. Change its size or place, or turn
 it off, with the `text*` settings under `[indicator]`.
 
