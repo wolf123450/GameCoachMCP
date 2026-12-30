@@ -201,14 +201,14 @@ def test_a_preset_replaces_a_dragged_place(make, tmp_path):
 
 
 def test_reading_time_is_bounded():
-    assert indicator.text_seconds("hi") == 4
-    assert indicator.text_seconds("x" * 150) == 10
-    assert indicator.text_seconds("x" * 5000) == 25
+    assert indicator.text_seconds("hi") == 19
+    assert indicator.text_seconds("x" * 150) == 25
+    assert indicator.text_seconds("x" * 5000) == 90
 
 
 def test_text_shows_replaces_and_hides(make, fake_tk):
     ind = make()
-    assert ind.show_text("  Rotate   to B\nnow  ") == 4
+    assert ind.show_text("  Rotate   to B\nnow  ") == 19
     settle(ind)
     text = win("text")
     assert label("text").opts["text"] == "Rotate to B now"
@@ -227,6 +227,7 @@ def test_text_shows_replaces_and_hides(make, fake_tk):
 
 def test_text_expires_and_a_new_one_restarts_the_clock(make, monkeypatch):
     monkeypatch.setattr(indicator, "TEXT_MIN_SECONDS", 0.3)
+    monkeypatch.setattr(indicator, "TEXT_LEAD_SECONDS", 0)
     ind = make()
     ind.show_text("one")
     ind.show_text("two")
@@ -248,7 +249,7 @@ def test_long_text_is_cut_to_the_height_limit(make, monkeypatch):
     monkeypatch.setattr(FakeWidget, "chars_per_line", 40)
     ind = make()
     words = " ".join(f"word{i}" for i in range(2000))
-    assert ind.show_text(words) == 25
+    assert ind.show_text(words) == 90
     settle(ind)
     shown = label("text").opts["text"]
     assert shown.endswith("\u2026") and words.startswith(shown[:-1])
@@ -421,6 +422,7 @@ def test_screenshot_during_drag_keeps_the_sample_up(make, monkeypatch):
 
 def test_text_during_drag_is_shown_and_stays_after(make, monkeypatch):
     monkeypatch.setattr(indicator, "TEXT_MIN_SECONDS", 0.3)
+    monkeypatch.setattr(indicator, "TEXT_LEAD_SECONDS", 0)
     ind = make()
     ind.start_drag()
     ind.show_text("Push now")
@@ -501,7 +503,7 @@ def served(make, monkeypatch):
 
 def test_show_text_tool(served):
     ind = served()
-    assert server.show_text("Nice one") == "Showing it for 4 s."
+    assert server.show_text("Nice one") == "Showing it for 19 s."
     settle(ind)
     assert win("text").alpha == indicator._TEXT_ALPHA
     assert server.show_text("") == "Text pop-up hidden."
@@ -634,3 +636,42 @@ def test_a_drag_follows_the_pointer_not_old_events(make, monkeypatch):
     monkeypatch.setattr(tkhost, "_pointer", lambda: (180, 260))
     fire(ind, "badge", MOTION, 110, 110)
     assert xy("badge") == (x + 80, y + 160)
+
+
+def test_the_x_closes_the_text_and_only_the_x_takes_clicks(make):
+    ind = make()
+    ind.show_text("hello")
+    settle(ind)
+    text, close = ind._wins["text"], ind._wins["close"]
+    assert (text.interactive, close.interactive) == (False, True)
+    x, y, width, _ = text.rect
+    side = close.rect[2]
+    assert close.rect == (x + width - side - 3, y + 3, side, side)
+    fire(ind, "close", RELEASE)
+    assert win("text").alpha == win("close").alpha == 0.0
+    assert not close.interactive and ind._text_job is None
+    ind.show_text("again")
+    settle(ind)
+    assert close.interactive and win("close").alpha > 0
+
+
+def test_the_x_steps_aside_in_drag_mode_and_never_outlives_the_text(make, monkeypatch):
+    ind = make()
+    ind.show_text("hello")
+    ind.start_drag()
+    settle(ind)
+    close = ind._wins["close"]
+    assert not close.interactive and win("close").alpha == 0.0
+    ind.show_text("during")
+    settle(ind)
+    assert not close.interactive
+    drag(ind, "text", 0, -100)
+    ind.finish_drag()
+    settle(ind)
+    assert close.interactive and close.rect[1] == ind._wins["text"].rect[1] + 3
+    monkeypatch.setattr(indicator, "text_seconds", lambda text: 0.02)
+    ind.show_text("brief")
+    settle(ind)
+    assert wait_for(lambda: win("text").alpha == 0.0)
+    settle(ind)
+    assert not close.interactive and win("close").alpha == 0.0

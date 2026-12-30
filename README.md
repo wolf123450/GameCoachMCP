@@ -103,7 +103,8 @@ the places from `sidekick.toml` again.
 
 The notices are click-through, never take focus and are hidden from screen captures (Windows 10
 version 2004 or later; this also hides them from recording and streaming software). The text pop-up
-and drag mode below behave the same way, except that drag mode accepts the mouse. Like the
+and drag mode below behave the same way, except that the text's X button and drag mode accept the
+mouse. Like the
 captions, they are usually invisible over exclusive-fullscreen games, though the sound still plays.
 Turn each one off, or change the volume, under `[indicator]` in `sidekick.toml`. These settings are
 separate from `[output]`. Windows only; on other systems nothing is shown.
@@ -113,9 +114,10 @@ separate from `[output]`. Windows only; on other systems nothing is shown.
 When another voice app speaks for the coach, the coach can put the same words on screen with
 `show_text`. The pop-up sits at the bottom centre, above the usual game HUD. It wraps long text
 (cutting very long text with an ellipsis), takes at most about half the width and a third of the
-height, and grows with the captured resolution. New text replaces the old. It stays for about 15
-characters per second, at least 4 and at most 25 seconds. It works whether or not the coach is
-watching and does not depend on `[output]`. `say` is unchanged. Change its size or place, or turn
+height, and grows with the captured resolution. New text replaces the old. Click the **X** in
+its corner to remove it; only the X takes clicks, the rest is click-through. Otherwise it stays for
+15 seconds plus one second per 15 characters, at most 90 seconds. It works whether or not the coach
+is watching and does not depend on `[output]`. `say` is unchanged. Change its size or place, or turn
 it off, with the `text*` settings under `[indicator]`.
 
 ### Moving the pop-ups with the mouse
