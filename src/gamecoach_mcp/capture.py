@@ -177,7 +177,8 @@ def list_windows() -> list[WindowInfo]:
 
 IGNORED_TITLES = frozenset({
     "Program Manager", "NVIDIA GeForce Overlay",
-    "GameCoach overlay", "GameCoach badge", "GameCoach toast", "GameCoach host",
+    "GameCoach overlay", "GameCoach badge", "GameCoach toast", "GameCoach text",
+    "GameCoach done", "GameCoach host",
 })
 """Desktop/system overlay windows that are never the game."""
 

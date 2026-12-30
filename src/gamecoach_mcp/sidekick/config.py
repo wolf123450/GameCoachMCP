@@ -148,6 +148,19 @@ def normalize_position(value: object) -> str:
     raise ValueError(f"unknown position {value!r}; use one of: {', '.join(POSITIONS)}")
 
 
+MAX_OFFSET_PERCENT = 40
+
+
+def check_offset(value: object) -> float:
+    """Validate a distance from the edge, in percent of the captured height."""
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if not ok or not 0 <= value <= MAX_OFFSET_PERCENT:
+        raise ValueError(
+            f"offset_percent must be a number from 0 to {MAX_OFFSET_PERCENT}, not {value!r}"
+        )
+    return float(value)
+
+
 @dataclass
 class IndicatorConfig:
     """How the player can tell the coach is looking at the screen. Independent of [output]."""
@@ -160,20 +173,42 @@ class IndicatorConfig:
     """"GameCoach is watching" badge while watching."""
     position: str = "top-center"
     """One of POSITIONS, relative to the captured monitor or game window."""
+    offset_percent: float = 0.0
+    """Extra distance from the top or bottom edge, in percent of the captured height."""
     volume: float = 0.3
     """Shutter volume, 0 (silent) to 1."""
+    text: bool = True
+    """On-screen text pop-up for the show_text tool."""
+    text_size: float = 20
+    """Font size of the text pop-up, in points on a 1080-line screen; it grows with the captured
+    height, so it stays readable at 4K."""
+    text_position: str = "bottom-center"
+    """Where the text pop-up starts out; one of POSITIONS."""
+    text_offset_percent: float = 18.0
+    """Its extra distance from the edge, in percent of the height (clears a game HUD)."""
 
     def __post_init__(self) -> None:
-        for name in ("sound", "flash", "badge"):
+        for name in ("sound", "flash", "badge", "text"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"[indicator] {name} must be true or false")  # noqa: TRY004
         volume = self.volume
         if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not 0 <= volume <= 1:
             raise ValueError(f"[indicator] volume must be a number from 0 to 1, not {volume!r}")
-        try:
-            self.position = normalize_position(self.position)
-        except ValueError as e:
-            raise ValueError(f"[indicator] {e}") from None
+        size = self.text_size
+        if isinstance(size, bool) or not isinstance(size, (int, float)) or not 8 <= size <= 72:
+            raise ValueError(f"[indicator] text_size must be a number from 8 to 72, not {size!r}")
+        for prefix in ("", "text_"):
+            try:
+                position = normalize_position(getattr(self, f"{prefix}position"))
+                offset = check_offset(getattr(self, f"{prefix}offset_percent"))
+            except ValueError as e:
+                message = str(e)
+                if prefix:  # name the setting that is wrong
+                    bad_name = message.startswith("unknown position")
+                    message = f"{prefix}position: {message}" if bad_name else f"{prefix}{message}"
+                raise ValueError(f"[indicator] {message}") from None
+            setattr(self, f"{prefix}position", position)
+            setattr(self, f"{prefix}offset_percent", offset)
 
 
 @dataclass

@@ -62,15 +62,23 @@ def _user32() -> Any:
 
 def _set_click_through(hwnd: int) -> None:
     """Make the toplevel layered, click-through, non-activating and hidden from the taskbar."""
+    _set_styles(hwnd, click_through=True)
+
+
+def _set_draggable(hwnd: int) -> None:
+    """The same, but the window takes the mouse. It still never activates."""
+    _set_styles(hwnd, click_through=False)
+
+
+def _set_styles(hwnd: int, click_through: bool) -> None:
     if sys.platform != "win32" or not hwnd:
         return
     u = _user32()
     style = u.GetWindowLongPtrW(hwnd, _GWL_EXSTYLE)
-    style |= (
-        _WS_EX_LAYERED | _WS_EX_TRANSPARENT | _WS_EX_TOOLWINDOW | _WS_EX_NOACTIVATE
-        | _WS_EX_TOPMOST
-    )
-    style &= ~_WS_EX_APPWINDOW
+    style |= _WS_EX_LAYERED | _WS_EX_TOOLWINDOW | _WS_EX_NOACTIVATE | _WS_EX_TOPMOST
+    style &= ~(_WS_EX_APPWINDOW | _WS_EX_TRANSPARENT)
+    if click_through:
+        style |= _WS_EX_TRANSPARENT
     u.SetWindowLongPtrW(hwnd, _GWL_EXSTYLE, style)
 
 
@@ -90,6 +98,23 @@ def _raise_topmost(hwnd: int) -> None:
     )
 
 
+def _pointer() -> tuple[int, int] | None:
+    """Where the mouse is now. A queued event only says where it was."""
+    if sys.platform != "win32":
+        return None
+    point = (ctypes.c_long * 2)()
+    return (point[0], point[1]) if ctypes.windll.user32.GetCursorPos(point) else None
+
+
+def _window_origin(hwnd: int) -> tuple[int, int] | None:
+    """The window's real top-left corner on screen."""
+    if sys.platform != "win32" or not hwnd:
+        return None
+    rect = (ctypes.c_long * 4)()
+    ok = ctypes.windll.user32.GetWindowRect(ctypes.c_void_p(hwnd), rect)
+    return (rect[0], rect[1]) if ok else None
+
+
 def _foreground_window() -> int:
     if sys.platform != "win32":
         return 0
@@ -100,15 +125,25 @@ def _foreground_window() -> int:
         return 0
 
 
+def _set_foreground(hwnd: int) -> None:
+    ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
+
+
 def _restore_foreground(previous: int, ours: int) -> None:
-    """If mapping a window took the foreground, hand it straight back (e.g. to the game)."""
+    """If mapping our window took the foreground, hand it straight back (e.g. to the game).
+    Any other change of foreground was the player's own, such as Alt+Tab: leave it alone."""
     if sys.platform != "win32" or not previous or previous == ours:
         return
     try:
-        if _foreground_window() != previous:
-            ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(previous))
+        if ours and _foreground_window() == ours:
+            _set_foreground(previous)
     except Exception:
         log.debug("could not restore the foreground window", exc_info=True)
+
+
+def _log_tcl_error(message: str = "", *_: Any) -> None:
+    """Replaces Tk's ``bgerror``, which would open a focus-grabbing dialog over the game."""
+    log.warning("Tcl background error: %s", message)
 
 
 # --- The Tk thread -----------------------------------------------------------------------------
@@ -182,6 +217,7 @@ class TkHost:
             self._root.report_callback_exception = lambda *exc: log.warning(
                 "UI callback failed", exc_info=exc
             )
+            self._root.tk.createcommand("bgerror", _log_tcl_error)
             self._root.after(0, self._poll)
             self._root.mainloop()
         except Exception as e:
@@ -225,14 +261,24 @@ class TkHost:
         self._root.after(_POLL_MS, self._poll)
 
 
+_MOUSE_EVENTS = ("<ButtonPress-1>", "<B1-Motion>", "<ButtonRelease-1>")
+
+MouseHandler = Callable[[int, int], None]
+"""Called with the pointer's screen coordinates."""
+
+
 class ClickThroughWindow:
-    """A borderless, topmost, click-through window. UI thread only."""
+    """A borderless, topmost window, click-through unless given mouse handlers. UI thread only."""
 
     def __init__(self, root: Any, title: str, bg: str, exclude_from_capture: bool) -> None:
         self.hwnd = 0
+        self.rect = (0, 0, 0, 0)  # x, y, width, height as last placed
+        self.interactive = False
+        self._focus_owner = 0
         self.widgets: dict[str, Any] = {}  # kept here so destroy() releases them too
         self._exclude = exclude_from_capture
         self._warned = False
+        self._timers: set[Any] = set()
         self.top: Any = tk.Toplevel(root)
         self.top.withdraw()
         self.top.title(title)
@@ -254,7 +300,24 @@ class ClickThroughWindow:
         self.apply_styles()
         # Tk activates a toplevel when it first maps it (asynchronously); give focus back.
         for delay in (0, 50, 200):
-            top.after(delay, lambda: _restore_foreground(previous, self.hwnd))
+            self.after(delay, lambda: _restore_foreground(previous, self.hwnd))
+
+    def after(self, ms: int, fn: Callable[[], Any]) -> Any:
+        """A timer that dies with the window. The root outlives its windows, so a timer left
+        behind would call a deleted Tcl command."""
+
+        def run() -> None:
+            self._timers.discard(job)
+            fn()
+
+        job = self.top.after(ms, run)
+        self._timers.add(job)
+        return job
+
+    def after_cancel(self, job: Any) -> None:
+        if job in self._timers:
+            self._timers.discard(job)
+            self.top.after_cancel(job)
 
     def apply_styles(self) -> None:
         """Cheap; repeated on each show in case Tk rebuilt the wrapper window."""
@@ -263,9 +326,9 @@ class ClickThroughWindow:
         except (TypeError, ValueError):
             self.hwnd = 0
         try:
-            _set_click_through(self.hwnd)
+            (_set_draggable if self.interactive else _set_click_through)(self.hwnd)
         except Exception:
-            log.exception("could not make the window click-through")
+            log.exception("could not set the window styles")
         if not self._exclude:
             return
         try:
@@ -281,8 +344,53 @@ class ClickThroughWindow:
         self.top.update_idletasks()
         return widget.winfo_reqwidth(), widget.winfo_reqheight()
 
+    def set_mouse(
+        self,
+        press: MouseHandler | None = None,
+        motion: MouseHandler | None = None,
+        release: MouseHandler | None = None,
+        cursor: str = "",
+    ) -> None:
+        """Take mouse input with these handlers, or with none go back to click-through. The
+        window never activates; should a click still give it the focus, the focus goes back."""
+        handlers = (press, motion, release)
+        self.interactive = any(handlers)
+        self.top.configure(cursor=cursor)
+        if self.interactive:
+            self._focus_owner = _foreground_window()
+        for event, handler in zip(_MOUSE_EVENTS, handlers, strict=True):
+            if handler is None:
+                self.top.unbind(event)
+            else:
+                self.top.bind(event, self._mouse_callback(event, handler))
+        self.apply_styles()
+
+    def _mouse_callback(self, event: str, handler: MouseHandler) -> Callable[[Any], None]:
+        def run(e: Any) -> None:
+            if event != "<B1-Motion>":
+                current = _foreground_window()
+                if current and current != self.hwnd:
+                    self._focus_owner = current
+                else:
+                    _restore_foreground(self._focus_owner, self.hwnd)
+                handler(e.x_root, e.y_root)
+            else:  # skip the backlog, or the window trails behind the hand
+                handler(*(_pointer() or (e.x_root, e.y_root)))
+
+        return run
+
     def place(self, x: int, y: int, width: int, height: int) -> None:
+        self.rect = (x, y, width, height)
         self.top.geometry(f"{width}x{height}+{x}+{y}")
+
+    def place_now(self, x: int, y: int, width: int, height: int) -> None:
+        """Like place, without waiting for Tk to be idle, which it is not during a drag."""
+        self.place(x, y, width, height)
+        self.top.update_idletasks()
+
+    def origin(self) -> tuple[int, int]:
+        """Where the window really is, which is what the player grabs."""
+        return _window_origin(self.hwnd) or self.rect[:2]
 
     def show(self, alpha: float) -> None:
         self.apply_styles()
@@ -300,6 +408,12 @@ class ClickThroughWindow:
             self.top.attributes("-alpha", 0.0)
 
     def destroy(self) -> None:
+        if self.top is not None:
+            for job in list(self._timers):
+                try:
+                    self.after_cancel(job)
+                except Exception:
+                    log.debug("could not cancel a timer", exc_info=True)
         top, self.top = self.top, None
         self.widgets.clear()
         if top is not None:

@@ -6,6 +6,7 @@ import asyncio
 import io
 import sys
 import threading
+import tkinter
 import wave
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ import pytest
 from faketk import FakeTk, install, wait_for
 
 from gamecoach_mcp import capture, server
-from gamecoach_mcp.sidekick import indicator, shutter, tkhost
+from gamecoach_mcp.sidekick import indicator, overlay, shutter, tkhost
 from gamecoach_mcp.sidekick.config import (
     POSITIONS,
     IndicatorConfig,
@@ -26,6 +27,7 @@ from gamecoach_mcp.sidekick.config import (
 def fake_tk(monkeypatch):
     yield install(monkeypatch)
     tkhost.shutdown_shared_host()
+    assert FakeTk.leaked_timers == 0
 
 
 @pytest.fixture
@@ -81,6 +83,7 @@ def test_config_defaults_on_and_independent_of_output(tmp_path):
         ("volume = 2", "volume must be a number from 0 to 1"),
         ("volume = true", "volume"),
         ("position = 'middle'", "unknown position"),
+        ("offset_percent = 60", "offset_percent must be"),
     ],
 )
 def test_config_rejects_bad_values(tmp_path, toml, message):
@@ -130,6 +133,32 @@ def test_corrupt_state_falls_back_to_config(make, tmp_path, content):
     assert make().position == "top-left"
 
 
+def test_offset_moves_away_from_the_edge_and_is_remembered(make, fake_tk, sounds):
+    area = {"left": 0, "top": 0, "width": 1000, "height": 800}
+    ind = make()
+    ind.show_watching(lambda: area)
+    ind.set_position("top-left", 16)
+    settle(ind)
+    [badge] = windows("GameCoach badge")
+    assert xy(badge) == (16, 16 + 128)
+    ind.set_position("top-left")  # the same place keeps its offset
+    ind.screenshot_taken(area)
+    settle(ind)
+    assert xy(windows("GameCoach toast")[0]) == (16, 16 + 128 + 68)
+    again = make()
+    assert (again.position, again.offset_percent) == ("top-left", 16)
+    with pytest.raises(ValueError, match="offset_percent"):
+        ind.set_position("top-left", 90)
+    ind.set_position("bottom-left")
+    assert ind.offset_percent == 0
+
+
+def test_old_state_file_without_an_offset_still_loads(make, tmp_path):
+    (tmp_path / "state.json").write_text('{"position": "top-left"}')
+    ind = make()
+    assert (ind.position, ind.offset_percent) == ("top-left", 0)
+
+
 def test_unwritable_state_still_applies(make, tmp_path):
     ind = make()
     ind.state_path = tmp_path / "missing" / "state.json"
@@ -170,6 +199,9 @@ def test_badge_shows_follows_moves_and_hides(make, fake_tk, sounds, monkeypatch)
     assert "GameCoach is watching" in badge.text()
     assert badge.alpha == indicator._BADGE_ALPHA and xy(badge) == (300, 16)
     assert sounds == []
+    label = next(c for c in badge.children if "text" in c.opts)
+    assert label.opts["bg"] == indicator._FLASH_BG  # starts bright, then settles
+    assert wait_for(lambda: label.opts["bg"] == indicator._BG)
     area["left"] = 500  # the game window moved
     assert wait_for(lambda: xy(badge) == (800, 16))
     dot = next(c for c in badge.children if c.items)
@@ -246,6 +278,39 @@ def test_calls_do_not_wait_for_the_ui(make, fake_tk, sounds):
     assert not windows("GameCoach toast")
     release.set()
     assert wait_for(lambda: windows("GameCoach toast"))
+
+
+def test_closing_with_timers_pending_cancels_them(make, fake_tk, sounds):
+    ind = make()
+    ind.screenshot_taken(None)
+    ind.show_watching(None)
+    settle(ind)
+    ind.close()
+    caption = overlay.Overlay(seconds=60)
+    caption.say("hello")
+    caption._host.submit(lambda root: None).result(timeout=2)
+    caption.close()
+    assert all(w.destroyed for w in FakeTk.instances[0].windows)
+    assert FakeTk.leaked_timers == 0
+    assert FakeTk.instances[0].commands["bgerror"] is tkhost._log_tcl_error
+
+
+def test_tcl_background_errors_are_logged(caplog):
+    tcl = tkinter.Tcl()  # an interpreter without Tk: it cannot open a window
+    tcl.tk.createcommand("bgerror", tkhost._log_tcl_error)
+    tcl.eval("after 0 no_such_command")
+    tcl.eval("update")
+    assert "no_such_command" in caplog.text
+
+
+@pytest.mark.parametrize(("foreground", "restored"), [(22, [11]), (33, []), (11, [])])
+def test_focus_is_given_back_only_if_our_window_took_it(monkeypatch, foreground, restored):
+    calls = []
+    monkeypatch.setattr(tkhost.sys, "platform", "win32")
+    monkeypatch.setattr(tkhost, "_foreground_window", lambda: foreground)
+    monkeypatch.setattr(tkhost, "_set_foreground", calls.append)
+    tkhost._restore_foreground(11, 22)
+    assert calls == restored
 
 
 def test_shutter_wav_is_short_and_quiet():
@@ -354,11 +419,75 @@ async def test_capture_that_never_starts_removes_the_badge(monkeypatch, quiet_in
     assert not session.running and quiet_indicator.calls[-1] == ("hide_watching",)
 
 
+class SlowSession(FakeSession):
+    """Start and stop take a few loop turns, like the real one."""
+
+    async def start(self, window_title):
+        if self.capturer is not None:
+            await self.stop()
+        self.capturer = SimpleNamespace(running=True)
+        await asyncio.sleep(0.02)
+        return "capturing"
+
+    async def stop(self):
+        await asyncio.sleep(0.02)
+        return await super().stop()
+
+
+@pytest.fixture
+def slow(monkeypatch):
+    session = SlowSession()
+    monkeypatch.setattr(server, "_session", session)
+    monkeypatch.setattr(server, "_watch_lock", asyncio.Lock())
+    return session
+
+
+async def idle():
+    while server._watch_tasks:
+        await asyncio.sleep(0.005)
+
+
+async def cancel(task):
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_start_cancelled_and_retried_keeps_the_badge(slow, quiet_indicator):
+    first = asyncio.create_task(server.start_watching())
+    await asyncio.sleep(0.01)
+    await cancel(first)
+    assert (await server.start_watching()).startswith("Watching")
+    await idle()
+    assert slow.running and quiet_indicator.calls[-1] == ("show_watching",)
+
+
+async def test_start_during_a_stop_keeps_the_badge(slow, quiet_indicator):
+    await server.start_watching()
+    stop = asyncio.create_task(server.stop_watching())
+    await asyncio.sleep(0.01)
+    assert (await server.start_watching()).startswith("Watching")
+    assert (await stop).startswith("Stopped")
+    assert slow.running and quiet_indicator.calls[-1] == ("show_watching",)
+
+
+async def test_cancelled_stop_still_finishes(slow, quiet_indicator):
+    await server.start_watching()
+    stop = asyncio.create_task(server.stop_watching())
+    await asyncio.sleep(0.01)
+    await cancel(stop)
+    await idle()
+    assert not slow.running and quiet_indicator.calls[-1] == ("hide_watching",)
+    assert await server.stop_watching() == "Not watching."
+
+
 def test_position_tool(monkeypatch, make):
     ind = make()
     monkeypatch.setattr(server, "_indicator", ind)
     assert "top-left" in server.set_indicator_position("top left")
     assert ind.position == "top-left"
+    assert "top-left, 16%" in server.set_indicator_position(offset_percent=16)
+    assert server.set_indicator_position("", 99).startswith("Not moved")
     assert server.set_indicator_position("sideways").startswith("Not moved")
     assert "top-center" in server.set_indicator_position("default")
 

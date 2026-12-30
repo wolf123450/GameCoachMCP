@@ -14,6 +14,9 @@ from gamecoach_mcp.sidekick import indicator, overlay, tkhost
 
 class FakeWidget:
     size = (400, 60)
+    chars_per_line: ClassVar[int | None] = None
+    """Set it to make wrapped labels grow by LINE_HEIGHT for every such run of characters."""
+    LINE_HEIGHT = 30
 
     def __init__(self, parent, **kw):
         parent.window._check_thread()
@@ -41,7 +44,11 @@ class FakeWidget:
         return self.size[0]
 
     def winfo_reqheight(self):
-        return self.size[1]
+        height = self.size[1]
+        if self.chars_per_line and "wraplength" in self.opts:
+            lines = -(-len(self.opts["text"]) // self.chars_per_line) or 1
+            height += (lines - 1) * self.LINE_HEIGHT
+        return height
 
 
 class FakeWindow:
@@ -55,6 +62,10 @@ class FakeWindow:
         self.name = ""
         self.geom = None
         self.destroyed = False
+        self.pending: set = set()
+        self.opts: dict = {}
+        self.bindings: dict = {}
+        self.hwnd = 0x1234 + len(root.windows)
         root.windows.append(self)
 
     def _check_thread(self):
@@ -74,7 +85,16 @@ class FakeWindow:
         pass
 
     def configure(self, **kw):
-        pass
+        self._check_thread()
+        self.opts.update(kw)
+
+    def bind(self, event, handler):
+        self._check_thread()
+        self.bindings[event] = handler
+
+    def unbind(self, event):
+        self._check_thread()
+        self.bindings.pop(event, None)
 
     def attributes(self, name, value):
         self._check_thread()
@@ -84,19 +104,31 @@ class FakeWindow:
         self._check_thread()
 
     def wm_frame(self):
-        return "0x1234"
+        return hex(self.hwnd)
 
     def geometry(self, g):
         self._check_thread()
         self.geom = g
 
     def after(self, ms, fn):
-        return self.root.after(ms, fn)
+        self._check_thread()
+
+        def run():
+            self.pending.discard(job)
+            fn()
+
+        job = self.root.after(ms, run)
+        self.pending.add(job)
+        return job
 
     def after_cancel(self, job):
+        self._check_thread()
+        self.pending.discard(job)
         self.root.after_cancel(job)
 
     def destroy(self):
+        # Real Tk deletes the callback but not the timer, which then raises a Tcl error.
+        FakeTk.leaked_timers += len(self.pending)
         self.destroyed = True
 
     @property
@@ -111,6 +143,7 @@ class FakeTk:
     """Single-threaded scheduler standing in for the Tk root."""
 
     instances: ClassVar[list[FakeTk]] = []
+    leaked_timers: ClassVar[int] = 0
 
     def __init__(self):
         self.thread = threading.current_thread()
@@ -120,6 +153,8 @@ class FakeTk:
         self._cancelled: set = set()
         self._quit = False
         self.destroyed = False
+        self.commands: dict = {}
+        self.tk = SimpleNamespace(createcommand=self.commands.__setitem__)
         FakeTk.instances.append(self)
 
     def withdraw(self):
@@ -162,7 +197,9 @@ def install(monkeypatch) -> dict[str, list]:
     """Swap tkinter and the win32 calls for fakes; returns what the fakes were called with."""
     tkhost.shutdown_shared_host()
     FakeTk.instances.clear()
-    calls: dict[str, list] = {"click_through": [], "exclude": [], "raise": [], "restore": []}
+    FakeTk.leaked_timers = 0
+    calls: dict = {"click_through": [], "exclude": [], "raise": [], "restore": []}
+    calls["draggable"] = {}  # hwnd -> whether it takes the mouse right now
     fake = SimpleNamespace(
         Tk=FakeTk, Toplevel=FakeWindow, Label=FakeWidget, Frame=FakeWidget, Canvas=FakeWidget
     )
@@ -174,9 +211,18 @@ def install(monkeypatch) -> dict[str, list]:
         return True
 
     monkeypatch.setattr(tkhost, "_ensure_dpi_aware", lambda: None)
-    monkeypatch.setattr(tkhost, "_set_click_through", calls["click_through"].append)
+    def click_through(hwnd):
+        calls["click_through"].append(hwnd)
+        calls["draggable"][hwnd] = False
+
+    monkeypatch.setattr(tkhost, "_set_click_through", click_through)
+    monkeypatch.setattr(
+        tkhost, "_set_draggable", lambda hwnd: calls["draggable"].__setitem__(hwnd, True)
+    )
     monkeypatch.setattr(tkhost, "_exclude_from_capture", exclude)
     monkeypatch.setattr(tkhost, "_raise_topmost", calls["raise"].append)
+    monkeypatch.setattr(tkhost, "_pointer", lambda: None)  # use the event's coordinates
+    monkeypatch.setattr(tkhost, "_window_origin", lambda hwnd: None)
     monkeypatch.setattr(tkhost, "_foreground_window", lambda: 0xBEEF)
     monkeypatch.setattr(
         tkhost, "_restore_foreground", lambda prev, ours: calls["restore"].append((prev, ours))

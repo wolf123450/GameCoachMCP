@@ -91,7 +91,7 @@ class Overlay:
         if text is None or win is None or win.top is None:
             return
         if self._hide_job is not None:
-            win.top.after_cancel(self._hide_job)
+            win.after_cancel(self._hide_job)
             self._hide_job = None
         label = win.widgets["label"]
         label.configure(text=text)
@@ -101,7 +101,7 @@ class Overlay:
         y = max(0, sh - h - int(sh * _BOTTOM_MARGIN_FRACTION))
         win.place(x, y, w, h)
         win.show(_ALPHA)
-        self._hide_job = win.top.after(max(1, int(self.seconds * 1000)), self._hide)
+        self._hide_job = win.after(max(1, int(self.seconds * 1000)), self._hide)
 
     def _hide(self) -> None:
         self._hide_job = None
@@ -112,3 +112,4 @@ class Overlay:
         if self._win is not None:
             self._host.discard(self._win)
             self._win = None
+            self._hide_job = None
