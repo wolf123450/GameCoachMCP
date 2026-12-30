@@ -161,7 +161,7 @@ def test_old_state_file_without_an_offset_still_loads(make, tmp_path):
 
 def test_unwritable_state_still_applies(make, tmp_path):
     ind = make()
-    ind.state_path = tmp_path / "missing" / "state.json"
+    ind.layouts.path = tmp_path / "missing" / "state.json"
     assert ind.set_position("top-left") is False
     assert ind.position == "top-left"
 
@@ -361,7 +361,7 @@ def test_screenshot_cues_after_capture_only_on_success(monkeypatch, quiet_indica
     def fail(*a, **kw):
         raise ValueError("no such window")
 
-    monkeypatch.setattr(capture, "grab_window_with_area", fail)
+    monkeypatch.setattr(capture, "grab_window_with_info", fail)
     with pytest.raises(ValueError):
         server.screenshot(window_title="x")
     assert len(quiet_indicator.calls) == 1
@@ -378,6 +378,9 @@ class FakeSession:
         self.fail, self.capturing, self.capturer = fail, capturing, None
 
     def capture_area(self):
+        return None
+
+    def capture_title(self):
         return None
 
     @property

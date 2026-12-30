@@ -48,6 +48,12 @@ class Capturer:
         return self._area
 
     @property
+    def title(self) -> str | None:
+        """The captured window's title; None for the primary monitor or no window yet."""
+        win = self._win
+        return win.title if win is not None else None
+
+    @property
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 

@@ -103,8 +103,8 @@ the places from `sidekick.toml` again.
 
 The notices are click-through, never take focus and are hidden from screen captures (Windows 10
 version 2004 or later; this also hides them from recording and streaming software). The text pop-up
-and drag mode below behave the same way, except that the text's X button and drag mode accept the
-mouse. Like the
+and drag mode below behave the same way, except that the text's two buttons, the open chat history
+and drag mode accept the mouse. Like the
 captions, they are usually invisible over exclusive-fullscreen games, though the sound still plays.
 Turn each one off, or change the volume, under `[indicator]` in `sidekick.toml`. These settings are
 separate from `[output]`. Windows only; on other systems nothing is shown.
@@ -114,21 +114,67 @@ separate from `[output]`. Windows only; on other systems nothing is shown.
 When another voice app speaks for the coach, the coach can put the same words on screen with
 `show_text`. The pop-up sits at the bottom centre, above the usual game HUD. It wraps long text
 (cutting very long text with an ellipsis), takes at most about half the width and a third of the
-height, and grows with the captured resolution. New text replaces the old. Click the **X** in
-its corner to remove it; only the X takes clicks, the rest is click-through. Otherwise it stays for
-30 seconds plus one second per 10 characters, at most 3 minutes. It works whether or not the coach
-is watching and does not depend on `[output]`. `say` is unchanged. Change its size or place, or turn
-it off, with the `text*` settings under `[indicator]`.
+height (unless you resize it), and grows with the captured resolution. New text replaces the old. Click the **X** in
+its corner to remove it, or the button beside it to open the chat history; only these two buttons
+take clicks, the rest is click-through. Otherwise it stays for 30 seconds plus one second per 10
+characters, at most 3 minutes. It works whether or not the coach
+is watching and does not depend on `[output]`. `say` is unchanged. Change its text size or place, or
+turn it off, with the `text*` settings under `[indicator]`, or just ask ("make the text bigger",
+which calls `set_text_size` and also applies to the chat history).
 
-### Moving the pop-ups with the mouse
+### Chat history
+
+The history button on the text pop-up (or "show me the chat", which calls `show_chat`) opens a
+panel with this run's conversation: your lines on the right, the coach's on the left, each with its
+time, newest at the bottom. Your lines appear when the coach passes them along with its reply
+(`show_text`'s `player_said`). The panel is as wide as the text pop-up usually may be and at most
+60% of the captured height, opens from the pop-up's saved place and stays on screen. To resize it,
+drag the grip in its bottom right corner (no drag mode needed); it then keeps that width, height and
+spot, until you move the text pop-up, which takes it along at the new size. It does not time out. The
+same button goes back to the small pop-up, and the **X** closes it; "show me the chat" brings it
+back.
+
+The bar on the right shows where you are; drag it, or scroll with the mouse wheel or the up and
+down buttons at the bottom. The wheel reaches the panel
+only if Windows' "Scroll inactive windows when I hover over them" setting is on and the game does
+not keep the wheel for itself; the buttons always work. When a message arrives while you are reading
+older ones, the panel stays put and shows **New message**; click it to jump down. While it is open
+the panel takes the mouse (so clicks on it do not reach the game), but never the keyboard. As with
+drag mode, your game must show a mouse cursor for you to click. Starting drag mode closes the panel.
+
+### Moving and resizing the pop-ups with the mouse
 
 Say "let me move the pop-ups". The badge, screenshot notice and text pop-up appear with yellow
-borders and sample content. Drag each where you want it, then click **Done moving pop-ups** (or say
-you are done, or leave them for 2 minutes). Each place is saved as soon as you drop it, as a share
-of the captured screen or window, so it survives a change of resolution or window size. The windows
+borders, sample content and a grip in the bottom right corner. Drag each where you want it, or pull
+its grip to resize it, with the top left corner staying put: the badge and screenshot notice scale as
+a whole (0.6 to 2.5 times), and the text pop-up's grip sets the largest width and height it may take
+(the words wrap to the width and are cut at the height; the letters stay the same size, and short
+texts still get a smaller box). A pop-up stops growing at the screen edge, so move it away first if
+it is already there. Then click **Done moving pop-ups** (or say
+you are done, or leave them for 2 minutes). Each place and size is saved as soon as you let go, as a
+share of the captured screen or window (or a scale factor), so it survives a change of resolution or
+window size. The windows
 do not take keyboard focus from the game. Your game must show a mouse cursor for this, so you may
-need to open its menu first. A preset ("top left") replaces a dragged place, and "default" restores
-the configured one. To give the text pop-up a preset, name it ("put the text top left").
+need to open its menu first. A preset ("top left") replaces a dragged place and keeps the size, and
+"default" restores the configured place and the usual size. To give the text pop-up a preset, name it ("put the text top left").
+
+### A layout for each game
+
+The coach remembers the places, sizes and text size separately for each game, and switches when it
+sees another game. There is nothing to set up: move or resize something while a game is in use, and
+that game gets its own layout. A game without one uses the shared layout, which is also the one you
+change when no game has been seen yet.
+
+- A game is recognised by its **window title**: from the window the coach captures or watches, or
+  else whichever game it already knows is in front. A game whose title changes (for example with its
+  version number) counts as a new game each time.
+- The coach does not switch while you are moving pop-ups; what you move is saved for the game you
+  started with.
+- Ask "which games have a layout?", "forget the layout for Halo" or "use this layout for new games"
+  (`popup_layouts`). "Default" in a game means the places in `sidekick.toml`, for that game only.
+
+The titles are stored only in `.indicator_state.json` on your computer, and only for games in which
+you changed something.
 
 ### A better voice (Kokoro)
 
@@ -206,10 +252,13 @@ the `GAMECOACH_CONFIG` environment variable.
 | `keep_highlight` | Keeps a frame of the last moment, with a note, for the after-game summary. |
 | `game_summary` | Returns the session's highlight frames, labelled, for writing the recap. |
 | `stop_watching` | Stops the sidekick and reports stats. Highlights stay for `game_summary`. |
+| `set_text_size` | Makes the text of the pop-up and chat history bigger or smaller, or a given size. |
 | `set_indicator_position` | Moves the watching badge and screenshot notice, or with `popup` the text pop-up or all. |
-| `show_text` | Shows text in an on-screen pop-up for a few seconds; empty text hides it. |
-| `move_popups` | Starts drag mode, so the player can move the pop-ups with the mouse. |
-| `finish_moving_popups` | Ends drag mode and keeps the places. |
+| `show_text` | Shows text in an on-screen pop-up for a while and adds it (with `player_said`) to the chat history; empty text hides it. |
+| `show_chat` | Opens the chat history on screen, or with `show=false` closes it. |
+| `move_popups` | Starts drag mode, so the player can move and resize the pop-ups with the mouse. |
+| `finish_moving_popups` | Ends drag mode and keeps the places and sizes. |
+| `popup_layouts` | Lists the games with their own pop-up layout, forgets one, or uses the current one for new games. |
 
 Prompt: `sidekick(window_title, game)` turns the connected model into the live sidekick.
 
@@ -225,7 +274,9 @@ ruff check .
 This project captures your screen. MCP captures go only to the MCP client you connect; sidekick
 frames go only to the model provider you configure. No captured image is written to disk. The
 server writes after-game recaps (text only) in `summaries/`, and the pop-up places you chose in
-`.indicator_state.json`. Text passed to `show_text` is only displayed, not saved.
+`.indicator_state.json`. The chat
+history (the text passed to `show_text`, both the coach's and yours) is kept in memory only, at most
+200 messages, is never written to disk, and is gone when the server stops.
 
 By default you are told when your screen is captured: a sound and notice for each screenshot, and
 a badge while watching (see [Knowing when it is looking](#knowing-when-it-is-looking)). If you turn

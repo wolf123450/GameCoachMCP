@@ -102,6 +102,11 @@ class LiveSession:
         capturer = self.capturer
         return capturer.area if capturer is not None else None
 
+    def capture_title(self) -> str | None:
+        """The title of the window being captured; None for the primary monitor or when unknown."""
+        capturer = self.capturer
+        return capturer.title if capturer is not None else None
+
     def _on_hotkey(self) -> None:
         now = time.monotonic()
         if self._ask_open_since is not None and now - self._ask_open_since < ASK_COALESCE_SECONDS:

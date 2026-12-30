@@ -27,4 +27,5 @@ One folder per game, `games/<kebab-case-name>/`:
 - `log.md`: short dated entries, newest first: progress, deaths and why, decisions.
 
 Save new facts as they come up, without being asked. Mark values as read from the game or estimated.
-This GitHub repo is public: write no personal data in the notes. Commit or push only when asked.
+`games/` is ignored by git, so the notes stay on this computer: never commit them (this GitHub repo
+is public). Still write no personal data in them. Commit or push only when asked.

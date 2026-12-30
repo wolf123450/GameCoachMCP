@@ -15,6 +15,7 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 
 import mss
@@ -178,7 +179,8 @@ def list_windows() -> list[WindowInfo]:
 IGNORED_TITLES = frozenset({
     "Program Manager", "NVIDIA GeForce Overlay",
     "GameCoach overlay", "GameCoach badge", "GameCoach toast", "GameCoach text",
-    "GameCoach done", "GameCoach close", "GameCoach host",
+    "GameCoach done", "GameCoach close", "GameCoach history", "GameCoach chat",
+    "GameCoach host",
 })
 """Desktop/system overlay windows that are never the game."""
 
@@ -202,6 +204,17 @@ def find_window(title_substring: str) -> WindowInfo | None:
         if w.hwnd == fg:
             return w
     return max(matches, key=lambda w: w.width * w.height)
+
+
+def front_window(titles: Collection[str]) -> str | None:
+    """Which of these window titles (case and spacing aside) is in front of the others; None if
+    none of them is open. EnumWindows lists windows from front to back."""
+    wanted = {" ".join(t.split()).casefold(): t for t in titles}
+    for win in list_windows():
+        found = wanted.get(" ".join(win.title.split()).casefold())
+        if found is not None:
+            return found
+    return None
 
 
 # --- Pixel capture ------------------------------------------------------------------------------
@@ -280,17 +293,17 @@ def grab_with_area(
 
 def grab_window(title_substring: str, max_width: int = 1280, quality: int = 80) -> bytes:
     """Capture the window whose title contains title_substring and return JPEG bytes."""
-    return grab_window_with_area(title_substring, max_width, quality)[0]
+    return grab_window_with_info(title_substring, max_width, quality)[0]
 
 
-def grab_window_with_area(
+def grab_window_with_info(
     title_substring: str, max_width: int = 1280, quality: int = 80
-) -> tuple[bytes, dict]:
-    """Like grab_window, plus the captured rectangle."""
+) -> tuple[bytes, WindowInfo]:
+    """Like grab_window, plus the captured window."""
     win = find_window(title_substring)
     if win is None:
         raise ValueError(
             f"no visible window with {title_substring!r} in its title; "
             "use list_windows to see what is open (minimized windows are skipped)"
         )
-    return make_frame(win.region, max_width, quality).jpeg, win.region
+    return make_frame(win.region, max_width, quality).jpeg, win
