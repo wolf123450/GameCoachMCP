@@ -136,7 +136,7 @@ def show_text(text: str) -> str:
     speaking for you (for example in a voice call), with the same text you are about to say, or
     when the player asks to see something written. It does not speak: `say` does that. New text
     replaces the old; empty text hides the pop-up. It stays up for a time that fits its length
-    (4 to 25 s), works whether or not you are watching, and returns at once."""
+    (19 to 90 s) or until the player clicks its X, works whether or not you are watching, and returns at once."""
     try:
         seconds = _cues().show_text(text)
     except Exception:

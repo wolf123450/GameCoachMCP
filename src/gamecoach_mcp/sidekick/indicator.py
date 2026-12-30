@@ -67,6 +67,7 @@ _SAMPLE_TEXT = (
     "a few lines when it is long."
 )
 _DONE_TEXT = "Done moving pop-ups"
+_CLOSE_TEXT = "\u2715"
 
 FLASH_MS = 90
 BADGE_FLASH_MS = 400
@@ -77,8 +78,10 @@ FOLLOW_MS = 500
 DRAG_TIMEOUT_MS = 120_000
 """Drag mode ends by itself after this long without a drop."""
 
+TEXT_LEAD_SECONDS = 15.0
+"""Added because a separate voice starts speaking some seconds after the text shows."""
 TEXT_CHARS_PER_SECOND = 15
-TEXT_MIN_SECONDS, TEXT_MAX_SECONDS = 4.0, 25.0
+TEXT_MIN_SECONDS, TEXT_MAX_SECONDS = 4.0, 90.0
 _TEXT_WIDTH_FRACTION, _TEXT_HEIGHT_FRACTION = 0.45, 0.3
 """The most of the captured width and height the text pop-up may cover."""
 _TEXT_MAX_CHARS = 2000
@@ -93,7 +96,8 @@ _TARGETS = {"indicator": ("badge", "toast"), "text": ("text",), "all": KINDS}
 
 def text_seconds(text: str) -> float:
     """How long the text pop-up stays: reading (or speaking) time, within limits."""
-    return min(TEXT_MAX_SECONDS, max(TEXT_MIN_SECONDS, len(text) / TEXT_CHARS_PER_SECOND))
+    reading = max(TEXT_MIN_SECONDS, len(text) / TEXT_CHARS_PER_SECOND)
+    return min(TEXT_MAX_SECONDS, TEXT_LEAD_SECONDS + reading)
 
 
 def target_kinds(target: str) -> tuple[str, ...]:
@@ -370,6 +374,8 @@ class Indicator:
         else:
             x, y = locate(self.place_of(kind), area, width, height, self._dodge(kind))
         win.place(x, y, width, height)
+        if kind == "text":
+            self._place_close(root)
 
     def _reposition(self, root: Any) -> None:
         up = {
@@ -520,7 +526,7 @@ class Indicator:
         label.configure(
             font=("Segoe UI", -pixels, "bold"),  # negative: pixels, whatever the display scaling
             wraplength=max(1, int(area_w * _TEXT_WIDTH_FRACTION)),
-            padx=round(pixels * 0.8),
+            padx=round(pixels * 1.9),  # leaves the corner free for the close button
             pady=round(pixels * 0.4),
             highlightbackground=border,
             highlightcolor=border,
@@ -561,6 +567,7 @@ class Indicator:
         self._text = text
         self._render_text(root)
         win.show(_TEXT_ALPHA)
+        self._show_close(root)
         self._keep_done_on_top()
         self._text_job = win.after(round(seconds * 1000), lambda: self._expire_text(root))
         self._text_raise_job = win.after(FOLLOW_MS, self._keep_text_up)
@@ -569,6 +576,8 @@ class Indicator:
         """A game can put itself in front, for example when it is clicked."""
         win = self._wins["text"]
         win.raise_()
+        if "close" in self._wins:
+            self._wins["close"].raise_()
         self._keep_done_on_top()
         self._text_raise_job = win.after(FOLLOW_MS, self._keep_text_up)
 
@@ -580,11 +589,43 @@ class Indicator:
 
     def _expire_text(self, root: Any) -> None:
         self._cancel_text_job()
+        self._hide_close()
         self._text = ""
         if "text" in self._drags:
             self._render_text(root)  # back to the sample
         elif "text" in self._wins:
             self._wins["text"].hide()
+
+    # The close button is a window of its own, so the text around it stays click-through.
+
+    def _build_close(self, win: tkhost.ClickThroughWindow) -> None:
+        label = tk.Label(win.top, text=_CLOSE_TEXT, fg=_FG, bg=_DOT_DIM)
+        label.pack(expand=True, fill="both")
+        win.widgets["label"] = label
+
+    def _show_close(self, root: Any) -> None:
+        if "text" in self._drags:  # drag mode has its own way out
+            return
+        close = self._window("close")
+        self._place_close(root)
+        close.show(_DONE_ALPHA)
+        close.set_mouse(release=lambda x, y: self._expire_text(root), cursor="hand2")
+
+    def _place_close(self, root: Any) -> None:
+        """In the top right corner of the text pop-up."""
+        close = self._wins.get("close")
+        if close is None:
+            return
+        x, y, width, _ = self._wins["text"].rect
+        _, _, _, area_h = self._rect(root, self._current_area())
+        side = max(24, round(self.cfg.text_size * 2 * area_h / 1080))
+        close.widgets["label"].configure(font=("Segoe UI", -round(side * 0.6), "bold"))
+        close.place(x + width - side - 3, y + 3, side, side)
+
+    def _hide_close(self) -> None:
+        if "close" in self._wins:
+            self._wins["close"].set_mouse()  # an invisible window must not take clicks
+            self._wins["close"].hide()
 
     # --- UI thread: drag mode --------------------------------------------------------------
 
@@ -598,6 +639,7 @@ class Indicator:
     def _begin_drag(self, root: Any, kinds: tuple[str, ...]) -> None:
         try:
             if not self._drags:
+                self._hide_close()
                 for kind in kinds:
                     self._window(kind)
                     self._drags[kind] = Draggable(
@@ -694,6 +736,7 @@ class Indicator:
                     self._wins[kind].hide()
             elif self._text:
                 self._render_text(root)
+                self._show_close(root)
             else:
                 self._wins[kind].hide()
         self._reposition(root)
