@@ -12,6 +12,9 @@ from .placement import drag_scale, drag_size, to_box, to_custom
 log = logging.getLogger("gamecoach.output")
 
 DONE_ALPHA = 0.97
+DONE_MARGIN = 0.02
+"""How far the Done button is from the right edge, as a share of the width. Games take most
+clicks near the middle, and one of those on the button would end drag mode at once."""
 
 
 class DragMode:
@@ -26,6 +29,7 @@ class DragMode:
         self.drags: dict[str, Draggable] = {}  # not empty only in drag mode
         self.timeout_job: Any = None
         self.raise_job: Any = None
+        self.done_pressed = False
 
     def begin(self, root: Any, kinds: tuple[str, ...]) -> None:
         ui = self.ui
@@ -44,10 +48,15 @@ class DragMode:
                     ui.show_sample(root, kind)
                     self._show_grip(root, kind)
                 done = ui.window("done")
-                done.set_mouse(release=lambda x, y: self.end(root), cursor="hand2")
+                done.set_mouse(
+                    press=self._press_done,
+                    release=lambda x, y: self._release_done(root, x, y),
+                    cursor="hand2",
+                )
                 width, height = done.size(done.widgets["label"])
                 left, top, area_w, area_h = ui.area_rect(root)
-                x, y = left + (area_w - width) // 2, top + (area_h - height) // 2
+                x = left + area_w - width - round(area_w * DONE_MARGIN)
+                y = top + (area_h - height) // 2
                 done.place(x, y, width, height)
                 done.show(DONE_ALPHA)
                 self.raise_job = done.after(ui.follow_ms, self._keep_up)
@@ -56,6 +65,16 @@ class DragMode:
         except Exception:
             self.end(root)  # never leave a window taking the mouse
             raise
+
+    def _press_done(self, x: int, y: int) -> None:
+        self.done_pressed = True
+
+    def _release_done(self, root: Any, x: int, y: int) -> None:
+        """Only a whole click on the button counts, not one that began or ended elsewhere."""
+        pressed, self.done_pressed = self.done_pressed, False
+        left, top, width, height = self.ui.windows["done"].rect
+        if pressed and left <= x < left + width and top <= y < top + height:
+            self.end(root)
 
     def end(self, root: Any) -> None:
         """Save, go back to click-through, and show only what was up without drag mode."""

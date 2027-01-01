@@ -47,6 +47,8 @@ _CLOSE = object()
 
 
 def _user32() -> Any:
+    """Our own handle. `ctypes.windll.user32` is shared, and the argument types that the capture
+    code sets on it make calls from here fail."""
     u = ctypes.WinDLL("user32", use_last_error=True)
     u.GetWindowLongPtrW.restype = ctypes.c_ssize_t
     u.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -57,6 +59,10 @@ def _user32() -> Any:
         ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
     ]
     u.SetWindowDisplayAffinity.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    u.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    u.GetCursorPos.argtypes = [ctypes.c_void_p]
+    u.GetForegroundWindow.restype = ctypes.c_void_p
+    u.SetForegroundWindow.argtypes = [ctypes.c_void_p]
     return u
 
 
@@ -89,12 +95,13 @@ def _exclude_from_capture(hwnd: int) -> bool:
     return bool(_user32().SetWindowDisplayAffinity(hwnd, _WDA_EXCLUDEFROMCAPTURE))
 
 
-def _raise_topmost(hwnd: int) -> None:
-    """Put the window back on top of the topmost band without activating it."""
+def _raise_topmost(hwnd: int, under: int = 0) -> None:
+    """Put the window back on top of the topmost band, or directly under the window `under`,
+    without activating it."""
     if sys.platform != "win32" or not hwnd:
         return
     _user32().SetWindowPos(
-        hwnd, _HWND_TOPMOST, 0, 0, 0, 0, _SWP_NOSIZE | _SWP_NOMOVE | _SWP_NOACTIVATE
+        hwnd, under or _HWND_TOPMOST, 0, 0, 0, 0, _SWP_NOSIZE | _SWP_NOMOVE | _SWP_NOACTIVATE
     )
 
 
@@ -103,7 +110,7 @@ def _pointer() -> tuple[int, int] | None:
     if sys.platform != "win32":
         return None
     point = (ctypes.c_long * 2)()
-    return (point[0], point[1]) if ctypes.windll.user32.GetCursorPos(point) else None
+    return (point[0], point[1]) if _user32().GetCursorPos(point) else None
 
 
 def _window_origin(hwnd: int) -> tuple[int, int] | None:
@@ -111,7 +118,7 @@ def _window_origin(hwnd: int) -> tuple[int, int] | None:
     if sys.platform != "win32" or not hwnd:
         return None
     rect = (ctypes.c_long * 4)()
-    ok = ctypes.windll.user32.GetWindowRect(ctypes.c_void_p(hwnd), rect)
+    ok = _user32().GetWindowRect(hwnd, rect)
     return (rect[0], rect[1]) if ok else None
 
 
@@ -119,14 +126,14 @@ def _foreground_window() -> int:
     if sys.platform != "win32":
         return 0
     try:
-        return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+        return int(_user32().GetForegroundWindow() or 0)
     except Exception:
         log.debug("GetForegroundWindow failed", exc_info=True)
         return 0
 
 
 def _set_foreground(hwnd: int) -> None:
-    ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
+    _user32().SetForegroundWindow(hwnd)
 
 
 def _restore_foreground(previous: int, ours: int) -> None:
@@ -396,14 +403,15 @@ class ClickThroughWindow:
         """Where the window really is, which is what the player grabs."""
         return _window_origin(self.hwnd) or self.rect[:2]
 
-    def show(self, alpha: float) -> None:
+    def show(self, alpha: float, under: ClickThroughWindow | None = None) -> None:
         self.apply_styles()
         self.top.attributes("-alpha", alpha)
-        self.raise_()
+        self.raise_(under)
 
-    def raise_(self) -> None:
+    def raise_(self, under: ClickThroughWindow | None = None) -> None:
+        """To the front, or directly behind `under` so that it never covers that window."""
         try:
-            _raise_topmost(self.hwnd)
+            _raise_topmost(self.hwnd, under.hwnd if under is not None else 0)
         except Exception:
             log.exception("could not raise the window")
 

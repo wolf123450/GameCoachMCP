@@ -304,11 +304,31 @@ def test_history_stays_up_and_in_front(make, fake_tk, monkeypatch):
     ind = make()
     filled(ind, 1)
     fake_tk["raise"].clear()
-    order = [ind._wins[k].hwnd for k in ("chat", "history", "close")]
+    order = [ind._wins[k].hwnd for k in ("close", "history", "chat")]
     assert wait_for(lambda: len(fake_tk["raise"]) >= 9)
     seen = run(ind, lambda: list(fake_tk["raise"]))
     assert seen[:3] == order
     assert ind.history_open and win("chat").alpha
+
+
+@pytest.mark.parametrize("kind", ["text", "chat"])
+def test_the_buttons_are_never_covered_by_what_they_sit_on(make, fake_tk, monkeypatch, kind):
+    monkeypatch.setattr(indicator, "FOLLOW_MS", 10)
+    ind = make()
+    ind.show_text("msg one")
+    settle(ind)
+    fake_tk["under"].clear()
+    ind.show_text("msg two")  # new words while the buttons are showing
+    if kind == "chat":
+        ind.show_chat()
+    settle(ind)
+    base, lower = ind._wins[kind].hwnd, ind._wins["history"].hwnd
+
+    def raises():
+        return [under for hwnd, under in list(fake_tk["under"]) if hwnd == base]
+
+    assert wait_for(lambda: len(raises()) >= 4)
+    assert set(raises()) == {lower}
 
 
 def test_drag_mode_returns_history_to_compact(make):

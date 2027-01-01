@@ -265,7 +265,7 @@ def install(monkeypatch) -> dict[str, list]:
     tkhost.shutdown_shared_host()
     FakeTk.instances.clear()
     FakeTk.leaked_timers = 0
-    calls: dict = {"click_through": [], "exclude": [], "raise": [], "restore": []}
+    calls: dict = {"click_through": [], "exclude": [], "raise": [], "under": [], "restore": []}
     calls["draggable"] = {}  # hwnd -> whether it takes the mouse right now
     fake = SimpleNamespace(
         Tk=FakeTk, Toplevel=FakeWindow, Label=FakeWidget, Frame=FakeWidget, Canvas=FakeWidget
@@ -287,7 +287,12 @@ def install(monkeypatch) -> dict[str, list]:
         tkhost, "_set_draggable", lambda hwnd: calls["draggable"].__setitem__(hwnd, True)
     )
     monkeypatch.setattr(tkhost, "_exclude_from_capture", exclude)
-    monkeypatch.setattr(tkhost, "_raise_topmost", calls["raise"].append)
+
+    def raise_topmost(hwnd, under=0):
+        calls["raise"].append(hwnd)
+        calls["under"].append((hwnd, under))
+
+    monkeypatch.setattr(tkhost, "_raise_topmost", raise_topmost)
     monkeypatch.setattr(tkhost, "_pointer", lambda: None)  # use the event's coordinates
     monkeypatch.setattr(tkhost, "_window_origin", lambda hwnd: None)
     monkeypatch.setattr(tkhost, "_foreground_window", lambda: 0xBEEF)

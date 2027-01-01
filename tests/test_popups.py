@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +17,7 @@ from gamecoach_mcp.sidekick.config import IndicatorConfig, load_config
 from gamecoach_mcp.sidekick.placement import Custom, Preset
 
 AREA = {"left": 0, "top": 0, "width": 1000, "height": 800}
+REAL_WINDOW_ORIGIN = tkhost._window_origin  # before fake_tk replaces it
 W, H = 400, 60  # every fake pop-up
 PRESS, MOTION, RELEASE = "<ButtonPress-1>", "<B1-Motion>", "<ButtonRelease-1>"
 
@@ -72,6 +75,12 @@ def drag(ind, kind, dx, dy):
     fire(ind, kind, PRESS, 100, 100)
     fire(ind, kind, MOTION, 100 + dx // 2, 100 + dy // 2)
     fire(ind, kind, RELEASE, 100 + dx, 100 + dy)
+
+
+def click_done(ind):
+    x, y = xy("done")
+    fire(ind, "done", PRESS, x + 5, y + 5)
+    fire(ind, "done", RELEASE, x + 5, y + 5)
 
 
 def saved(ind):
@@ -293,7 +302,7 @@ def test_drag_mode_shows_all_three_and_done_restores(make, fake_tk):
     assert win("badge").opts["cursor"] == "fleur"
     assert label("toast").opts["highlightbackground"] == indicator._DRAG
     assert xy("toast") == (760, 16 + H + 8)  # below the sample badge
-    fire(ind, "done", RELEASE)
+    click_done(ind)
     assert not ind.moving_popups
     for kind in ("badge", "toast", "text", "done"):
         w = win(kind)
@@ -301,6 +310,21 @@ def test_drag_mode_shows_all_three_and_done_restores(make, fake_tk):
         assert w.opts["cursor"] == ""
     assert label("toast").opts["text"] == "GameCoach took a screenshot"
     assert saved(ind) == {}  # nothing was moved
+
+
+def test_a_stray_click_does_not_end_drag_mode(make):
+    ind = make()
+    ind.start_drag()
+    settle(ind)
+    x, y = xy("done")
+    assert x > AREA["left"] + AREA["width"] * 3 // 4  # clear of the middle, where games are clicked
+    fire(ind, "done", RELEASE, x + 5, y + 5)  # pressed somewhere else
+    assert ind.moving_popups
+    fire(ind, "done", PRESS, x + 5, y + 5)
+    fire(ind, "done", RELEASE, x - 50, y + 5)  # let go somewhere else
+    assert ind.moving_popups
+    click_done(ind)
+    assert not ind.moving_popups
 
 
 def test_each_popup_drags_on_its_own_and_is_saved_at_once(make):
@@ -386,7 +410,7 @@ def test_watching_starts_and_stops_during_drag_mode(make, fake_tk, monkeypatch):
     settle(ind)
     assert badge.alpha == indicator._BADGE_ALPHA and "sample" in label("badge").opts["text"]
     ind.show_watching(lambda: dict(AREA))
-    fire(ind, "done", RELEASE)
+    click_done(ind)
     assert badge.alpha == indicator._BADGE_ALPHA  # capturing: the badge stays
     assert label("badge").opts["text"] == "GameCoach is watching"
     assert fake_tk["draggable"][badge.hwnd] is False
@@ -685,3 +709,11 @@ def test_a_new_position_is_applied_before_anything_can_raise_the_window():
     )
     win.place(5, 6, 70, 80)
     assert calls == ["70x80+5+6", "applied"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_dragging_works_while_the_game_is_captured():
+    """The capture code sets argument types on the shared user32, which once broke every drag."""
+    capture._user32()
+    desktop = ctypes.windll.user32.GetDesktopWindow()
+    assert REAL_WINDOW_ORIGIN(desktop) is not None

@@ -92,7 +92,7 @@ class ChatBox:
             if "text" in self.ui.windows:
                 self.ui.windows["text"].hide()
             self._render_history(root)
-            win.show(theme.BUTTON_ALPHA)
+            win.show(theme.BUTTON_ALPHA, under=self._raise_buttons())
             win.set_mouse(
                 press=lambda x, y: self._pressed(x, y),
                 motion=lambda x, y: self._motion(x, y),
@@ -196,15 +196,23 @@ class ChatBox:
         """A game can put itself in front, for example when it is clicked."""
 
         def raise_all() -> None:
-            win.raise_()
-            for name in ("history", "close"):
-                if name in self.ui.windows:
-                    self.ui.windows[name].raise_()
+            win.raise_(under=self._raise_buttons())
             self.ui.keep_done_on_top()
             self.raiser = (win, win.after(self.ui.follow_ms, raise_all))
 
         self.raiser = (win, win.after(self.ui.follow_ms, raise_all))
         self.ui.keep_done_on_top()
+
+    def _raise_buttons(self) -> Any:
+        """Bring the buttons to the front and return the lower one. What they sit on goes under
+        it: raised first instead, it would cover them for a moment and make them flicker."""
+        lowest = None
+        for name in ("close", "history"):
+            button = self.ui.windows.get(name)
+            if button is not None:
+                button.raise_(under=lowest)
+                lowest = button
+        return lowest
 
     # --- the compact pop-up ------------------------------------------------------------------
 
@@ -212,7 +220,7 @@ class ChatBox:
         win = self.ui.window("text", self.build_text)
         self._cancel_timers()
         self.render_text(root)
-        win.show(theme.TEXT_ALPHA)
+        win.show(theme.TEXT_ALPHA, under=self._raise_buttons())
         self._show_buttons(root)
         self.expiry = (win, win.after(round(seconds * 1000), lambda: self.dismiss(root)))
         self._keep_up(win)
