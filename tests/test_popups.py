@@ -9,7 +9,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from faketk import FakeTk, FakeWidget, install, wait_for
+from faketk import FakeTk, FakeWidget, install, wait_for, z_order
 
 from gamecoach_mcp import capture, server
 from gamecoach_mcp.sidekick import chatbox, indicator, placement, shutter, tkhost
@@ -306,7 +306,8 @@ def test_drag_mode_shows_all_three_and_done_restores(make, fake_tk):
     assert not ind.moving_popups
     for kind in ("badge", "toast", "text", "done"):
         w = win(kind)
-        assert w.alpha == 0.0 and fake_tk["draggable"][w.hwnd] is False and not w.bindings
+        assert w.alpha == (indicator._BADGE_ALPHA if kind == "badge" else 0.0)
+        assert fake_tk["draggable"][w.hwnd] is False and not w.bindings
         assert w.opts["cursor"] == ""
     assert label("toast").opts["text"] == "GameCoach took a screenshot"
     assert saved(ind) == {}  # nothing was moved
@@ -376,7 +377,7 @@ def test_drag_mode_times_out(make, fake_tk, monkeypatch):
     ind = make()
     ind.start_drag()
     assert wait_for(lambda: exists("done") and win("done").alpha == 0.0 and not ind.moving_popups)
-    assert fake_tk["draggable"][win("badge").hwnd] is False and win("badge").alpha == 0.0
+    assert fake_tk["draggable"][win("badge").hwnd] is False
     assert ind.finish_drag() is False
 
 
@@ -398,7 +399,7 @@ def test_watching_starts_and_stops_during_drag_mode(make, fake_tk, monkeypatch):
     ind.show_watching(lambda: dict(AREA))
     settle(ind)
     badge = win("badge")
-    assert label("badge").opts["text"] == "GameCoach is watching - drag me"
+    assert label("badge").opts["text"] == "GameCoach watching: drag me"
     fire(ind, "badge", PRESS, 0, 0)
     fire(ind, "badge", MOTION, 30, 40)
     held = xy("badge")
@@ -408,7 +409,7 @@ def test_watching_starts_and_stops_during_drag_mode(make, fake_tk, monkeypatch):
     fire(ind, "badge", RELEASE, 30, 40)
     ind.hide_watching()
     settle(ind)
-    assert badge.alpha == indicator._BADGE_ALPHA and "sample" in label("badge").opts["text"]
+    assert badge.alpha == indicator._BADGE_ALPHA and label("badge").opts["text"] == "GameCoach: drag me to move"
     ind.show_watching(lambda: dict(AREA))
     click_done(ind)
     assert badge.alpha == indicator._BADGE_ALPHA  # capturing: the badge stays
@@ -416,17 +417,18 @@ def test_watching_starts_and_stops_during_drag_mode(make, fake_tk, monkeypatch):
     assert fake_tk["draggable"][badge.hwnd] is False
     ind.hide_watching()
     settle(ind)
-    assert badge.alpha == 0.0
+    assert label("badge").opts["text"] == "GameCoach is not watching"
 
 
-def test_watching_that_stops_before_drag_mode_ends_hides_the_badge(make):
+def test_watching_that_stops_before_drag_mode_ends_is_said_after_it(make, monkeypatch):
+    monkeypatch.setattr(indicator, "NOTE_MS", 10)
     ind = make()
     watching(ind)
     ind.start_drag()
     ind.hide_watching()
     ind.finish_drag()
     settle(ind)
-    assert win("badge").alpha == 0.0
+    assert wait_for(lambda: label("badge").opts["text"] == "GameCoach is not watching")
 
 
 def test_screenshot_during_drag_keeps_the_sample_up(make, monkeypatch):
@@ -494,7 +496,8 @@ def test_a_broken_drag_start_leaves_nothing_clickable(make, fake_tk, monkeypatch
     settle(ind)
     assert wait_for(lambda: "could not start drag mode" in caplog.text)
     assert not ind.moving_popups
-    assert not any(fake_tk["draggable"].values())
+    settle(ind)
+    assert {h for h, takes in fake_tk["draggable"].items() if takes} == {win("bar").hwnd}
 
 
 def test_window_styles_only_drop_click_through_for_dragging(monkeypatch):
@@ -586,12 +589,11 @@ def test_nothing_covers_the_done_button(make, fake_tk, monkeypatch):
         lambda: ind.show_text("hello"),
         lambda: ind.screenshot_taken(AREA),
         lambda: ind.show_watching(lambda: AREA),
-        lambda: ind._host.submit(ind._follow).result(timeout=2),
+        lambda: ind._host.submit(ind.bar.update).result(timeout=2),
     ):
-        fake_tk["raise"].clear()
         act()
         settle(ind)
-        assert fake_tk["raise"][-1] == done
+        assert z_order(fake_tk)[0] == done
 
 
 def test_a_failed_save_still_gives_the_clicks_back(make, monkeypatch, caplog):
@@ -608,7 +610,7 @@ def test_a_failed_save_still_gives_the_clicks_back(make, monkeypatch, caplog):
     ind.finish_drag()
     settle(ind)
     assert "could not save a dragged pop-up" in caplog.text
-    assert not any(ind._wins[k].interactive for k in ind._wins)
+    assert {k for k in ind._wins if ind._wins[k].interactive} == {"bar"}
 
 
 def test_a_huge_number_in_the_state_file_is_ignored(make, tmp_path):
@@ -627,7 +629,7 @@ def test_popups_come_back_in_front_of_a_clicked_game(make, fake_tk, monkeypatch)
     settle(ind)
     fake_tk["raise"].clear()
     everything = {w.hwnd for w in ind._wins.values()}
-    assert len(everything) == 4
+    assert len(everything) == 5
     assert wait_for(lambda: everything <= set(fake_tk["raise"]))
     ind.finish_drag()
     settle(ind)

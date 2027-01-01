@@ -1,4 +1,4 @@
-"""What the player chose about the pop-ups (places, sizes, text size), and remembering it.
+"""What the player chose about the pop-ups (places, sizes, text size, sound), and remembering it.
 
 State file (.indicator_state.json). Everything is optional, and place and size are independent::
 
@@ -7,13 +7,14 @@ State file (.indicator_state.json). Everything is optional, and place and size a
                 "text": {"x": 0.5, "y": 0.8, "width": 0.4, "height": 0.2},
                 "chat": {"x": 0.1, "y": 0.1, "width": 0.35, "height": 0.5}},
      "text_size": 24,
+     "settings": {"sound": true, "notice": false, "volume": 0.4},
      "games": {"Path of Exile 2": {"popups": {...}, "text_size": 20}}}
 
 ``scale`` belongs to the badge and toast, ``width`` and ``height`` (shares of the captured area)
 to the text pop-up and the chat history ("chat"). The chat history has a place of its own only
 after it was resized. A pop-up without an entry uses the configured place and size. "games" holds a
 whole layout per window title, used instead of the one at the top (an empty one means: everything as
-configured). Version 2 had no "games". The first format, ``{"position": ..., "offset_percent": ...}``, still loads and applies to the badge and
+configured). "settings" holds for all games. Version 2 had no "games". The first format, ``{"position": ..., "offset_percent": ...}``, still loads and applies to the badge and
 toast.
 """
 
@@ -47,6 +48,15 @@ class Layout(NamedTuple):
     """None = as configured."""
 
 
+class Prefs(NamedTuple):
+    """Choices for all games. None = as configured."""
+
+    sound: bool | None = None
+    notice: bool | None = None
+    """The screenshot notice ([indicator] flash)."""
+    volume: float | None = None
+
+
 class Layouts(NamedTuple):
     """Everything in the state file. Replaced, never changed in place."""
 
@@ -54,6 +64,7 @@ class Layouts(NamedTuple):
     """For games without a layout of their own."""
     games: dict[str, Layout]
     """By window title."""
+    prefs: Prefs = Prefs()
 
 
 NO_LAYOUTS = Layouts(Layout({}, {}), {})
@@ -95,7 +106,7 @@ def load_layouts(path: Path) -> Layouts:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("not an object")  # noqa: TRY004
-        if "popups" not in data and "games" not in data:
+        if not any(key in data for key in ("popups", "games", "settings")):
             old = _place(data)
             if old is None:
                 raise ValueError("no popups")
@@ -111,7 +122,32 @@ def load_layouts(path: Path) -> Layouts:
         log.warning("ignoring the bad games in %s", path.name)
         games = {}
     parsed = {title: _parse(entry, path.name) for title, entry in games.items() if title}
-    return Layouts(shared, {title: v for title, v in parsed.items() if v is not None})
+    games = {title: v for title, v in parsed.items() if v is not None}
+    return Layouts(shared, games, _parse_prefs(data.get("settings", {}), path.name))
+
+
+def _switch(value: object) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"not true or false: {value!r}")  # noqa: TRY004
+    return value
+
+
+def _volume(value: object) -> float:
+    return min(1.0, max(0.0, _number(value)))
+
+
+def _parse_prefs(data: object, name: str) -> Prefs:
+    if not isinstance(data, dict):
+        log.warning("ignoring the bad settings in %s", name)
+        return Prefs()
+    found = {}
+    for key, parse in (("sound", _switch), ("notice", _switch), ("volume", _volume)):
+        if key in data:
+            try:
+                found[key] = parse(data[key])
+            except (ValueError, OverflowError):
+                log.warning("ignoring the bad %s in %s", key, name, exc_info=True)
+    return Prefs(**found)
 
 
 def _parse(data: object, name: str) -> Layout | None:
@@ -163,6 +199,9 @@ def save_layouts(path: Path, layouts: Layouts) -> bool:
             path.unlink(missing_ok=True)
             return True
         data = {"version": 3, **_dump(layouts.shared)}
+        prefs = {k: v for k, v in layouts.prefs._asdict().items() if v is not None}
+        if prefs:
+            data["settings"] = prefs
         if layouts.games:
             data["games"] = {title: _dump(layout) for title, layout in layouts.games.items()}
         tmp = path.with_name(path.name + ".tmp")

@@ -11,7 +11,7 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import NamedTuple
 
-from .layout import Layout, Layouts, load_layouts, save_layouts
+from .layout import Layout, Layouts, Prefs, load_layouts, save_layouts
 
 FindGame = Callable[[Collection[str]], str | None]
 """Given window titles, the one whose window is in front of the others; None if none is open."""
@@ -49,6 +49,17 @@ class GameLayouts:
     def current(self) -> Layout:
         layouts, game = self._state
         return layouts.games.get(game, layouts.shared) if game else layouts.shared
+
+    @property
+    def prefs(self) -> Prefs:
+        """The choices that hold for all games."""
+        return self._state.layouts.prefs
+
+    def change_prefs(self, **chosen: bool | float) -> bool:
+        """Remember these choices. False if they were not saved."""
+        with self._lock:
+            layouts = self._state.layouts
+            return self._store(layouts._replace(prefs=layouts.prefs._replace(**chosen)))
 
     def _known(self, title: str) -> str | None:
         wanted = tidy_title(title).casefold()

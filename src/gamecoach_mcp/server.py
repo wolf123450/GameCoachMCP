@@ -50,11 +50,12 @@ def _live():
 
 
 _indicator = None  # Indicator, created on first use
+_popup_keys = None  # PopupKeys, started with the indicator
 _indicator_lock = threading.Lock()
 
 
 def _cues():
-    global _indicator
+    global _indicator, _popup_keys
     with _indicator_lock:
         if _indicator is None:
             from .sidekick.indicator import Indicator
@@ -64,8 +65,33 @@ def _cues():
             except Exception:  # start_watching reports it; a screenshot still works
                 log.warning("bad config; using the default indicator settings", exc_info=True)
                 cfg = IndicatorConfig()
-            _indicator = Indicator(cfg, find_game=capture.front_window)
+            _indicator = Indicator(
+                cfg,
+                find_game=capture.front_window,
+                window_area=capture.WindowFinder(),
+                clear_drawing=_clear_drawing,
+            )
+            _popup_keys = _start_keys(_indicator)
         return _indicator
+
+
+def _start_keys(cues):
+    """Let the player open the chat and clear the drawing with a key. Started on first use, so
+    that idle servers of other Claude sessions do not react to it."""
+    from .sidekick.popupkeys import PopupKeys, game_in_front
+
+    if not cues.supported:
+        return None
+    actions = {}
+    if cues.cfg.text:
+        actions[cues.cfg.chat_key] = cues.toggle_chat
+    if cues.cfg.drawing:
+        actions[cues.cfg.clear_key] = _clear_drawing
+    keys = PopupKeys(
+        actions, lambda: game_in_front(capture.foreground_title(), cues.known_games)
+    )
+    keys.start()
+    return keys
 
 
 _annotator = None  # Annotator, created on first use
@@ -92,6 +118,7 @@ def _fingerprint(area: tuple[int, int, int, int]) -> PILImage.Image:
     if frame is None or frame.area != area or time.monotonic() - frame.t > 0.4:
         region = dict(zip(("left", "top", "width", "height"), area, strict=True))
         frame = capture.make_frame(region, max_width=640, quality=70)
+        _cue("screen_checked")
     with PILImage.open(io.BytesIO(frame.jpeg)) as image:
         return drawing_shapes.fingerprint(image)
 
@@ -172,7 +199,7 @@ def set_indicator_position(
     A preset keeps the size the player gave the pop-up.
     offset_percent (0 to 40) moves it away from the top or bottom edge by that share of the
     screen height, for example to clear a row of game icons.
-    popup: empty or "indicator" for the "GameCoach is watching" badge and screenshot notice,
+    popup: empty or "indicator" for the GameCoach bar and screenshot notice,
     "text" for the text pop-up of show_text, or "all". Applies at once and is remembered."""
     cues = _cues()
     try:
@@ -186,8 +213,8 @@ def set_indicator_position(
     else:
         msg += _for_game(cues)
     which = popup.strip().lower() or "indicator"
-    if which == "indicator" and not cues.cfg.badge and not cues.cfg.flash:
-        msg += " The badge and the flash are both turned off in sidekick.toml."
+    if which == "indicator" and not cues.enabled("badge") and not cues.enabled("toast"):
+        msg += " The bar and the screenshot notice are both turned off."
     if which == "text" and not cues.cfg.text:
         msg += " The text pop-up is turned off in sidekick.toml."
     return msg
@@ -350,7 +377,7 @@ def set_text_size(size: float | str) -> str:
 @mcp.tool()
 def move_popups() -> str:
     """Start drag mode, when the player wants to move or resize the pop-ups themselves ("let me
-    move the pop-ups", "make the badge smaller"). The watching badge, screenshot notice and text
+    move the pop-ups", "make the bar smaller"). The GameCoach bar, screenshot notice and text
     pop-up appear with sample content; the player drags each with the mouse, or pulls the grip in
     its bottom right corner to resize it (the text pop-up's grip sets its largest width and
     height). Places and sizes are saved as they are let go. It ends when they click Done, when you
@@ -368,7 +395,7 @@ def move_popups() -> str:
             "[indicator] in sidekick.toml."
         )
     off = [name for name in ("badge", "toast", "text") if name not in kinds]
-    note = f" Turned off in sidekick.toml, so not shown: {', '.join(off)}." if off else ""
+    note = f" Turned off in the settings, so not shown: {', '.join(off)}." if off else ""
     return (
         "Drag mode is on. Tell the player to drag each pop-up where they want it, or pull its "
         "bottom right corner to resize it (their game must show a mouse cursor, so they may need "
@@ -438,8 +465,8 @@ async def start_watching(window_title: str | None = None) -> str:
 
 
 # Starting and stopping run one at a time, each in a task of its own that owns the lock. A tool
-# call the client cancels therefore cannot leave a half-finished stop behind that hides the badge
-# of the next start, or capture running without a badge.
+# call the client cancels therefore cannot leave a half-finished stop behind that makes the bar say
+# "not watching" after the next start.
 _watch_lock = asyncio.Lock()
 _watch_tasks: set[asyncio.Task] = set()
 
@@ -459,7 +486,9 @@ def _spawn(coro) -> asyncio.Task:
 
 async def _start(session, window_title: str | None) -> str:
     async with _watch_lock:
-        _cue("show_watching", session.capture_area, session.capture_title)
+        _cue(
+            "show_watching", session.capture_area, session.capture_title, session.capture_waiting
+        )
         try:
             status = await session.start(window_title)
         except BaseException:
@@ -479,7 +508,7 @@ async def _stop() -> dict | None:
 
 
 async def _end_watching(session) -> dict:
-    """Stop the session; the badge goes only once nothing is capturing any more."""
+    """Stop the session; the bar says so only once nothing is capturing any more."""
     try:
         return await session.stop()
     finally:
@@ -608,6 +637,8 @@ def main() -> None:
     try:
         mcp.run()
     finally:
+        if _popup_keys is not None:
+            _popup_keys.stop()
         if _indicator is not None:
             _indicator.close()
 

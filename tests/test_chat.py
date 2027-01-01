@@ -6,7 +6,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-from faketk import FakeTk, install, wait_for
+from faketk import FakeTk, install, wait_for, z_order
 
 from gamecoach_mcp import server
 from gamecoach_mcp.sidekick import chatbox, chatlog, chatpanel, indicator, shutter, tkhost
@@ -82,12 +82,16 @@ def wheel(ind, delta):
     run(ind, lambda: handler(SimpleNamespace(delta=delta)))
 
 
+BAR = {"badge", "bar"}  # always there; see test_control_bar.py
+PANEL = {"chat", "close", "history", "move", "gear"}
+
+
 def clickable(ind):
-    return {kind for kind, w in ind._wins.items() if w.interactive}
+    return {kind for kind, w in ind._wins.items() if w.interactive} - BAR
 
 
 def visible(ind):
-    return {kind for kind in ind._wins if win(kind).alpha}
+    return {kind for kind in ind._wins if win(kind).alpha} - BAR
 
 
 def filled(ind, count=60):
@@ -178,8 +182,8 @@ def test_history_button_opens_and_closes_the_panel(make, fake_tk):
     settle(ind)
     compact = ind._wins["text"].rect
     click(ind, "history")
-    assert ind.history_open and visible(ind) == {"chat", "close", "history"}
-    assert clickable(ind) == {"chat", "close", "history"}
+    assert ind.history_open and visible(ind) == PANEL
+    assert clickable(ind) == PANEL
     assert ind.chat_box.expiry is None  # no time limit
     assert win("chat").hwnd in fake_tk["exclude"]
     assert drawn() == ["msg player", "msg coach"]
@@ -304,10 +308,10 @@ def test_history_stays_up_and_in_front(make, fake_tk, monkeypatch):
     ind = make()
     filled(ind, 1)
     fake_tk["raise"].clear()
-    order = [ind._wins[k].hwnd for k in ("close", "history", "chat")]
-    assert wait_for(lambda: len(fake_tk["raise"]) >= 9)
-    seen = run(ind, lambda: list(fake_tk["raise"]))
-    assert seen[:3] == order
+    fake_tk["under"].clear()
+    order = [ind._wins[k].hwnd for k in ("bar", "badge", "close", "gear", "move", "history", "chat")]
+    assert wait_for(lambda: len(fake_tk["raise"]) >= 30)
+    assert run(ind, lambda: z_order(fake_tk)) == order
     assert ind.history_open and win("chat").alpha
 
 
@@ -353,7 +357,7 @@ def test_done_stays_on_top_when_drag_mode_has_no_history(make, fake_tk):
     ind.show_text("hi")
     settle(ind)
     assert not ind.history_open
-    assert fake_tk["raise"][-1] == ind._wins["done"].hwnd
+    assert z_order(fake_tk)[0] == ind._wins["done"].hwnd
 
 
 @pytest.mark.parametrize("stage", ["open", "message", "scroll"])

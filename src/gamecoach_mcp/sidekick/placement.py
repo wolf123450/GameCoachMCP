@@ -8,6 +8,7 @@ resolution, window size or pop-up size and is always fully inside the area.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import NamedTuple
 
 KINDS = ("badge", "toast", "text")
@@ -116,3 +117,33 @@ def to_custom(area: Rect, x: int, y: int, width: int, height: int) -> Custom:
         return round(min(1.0, max(0.0, distance / room)), 5) if room > 0 else 0.5
 
     return Custom(share(x - left, area_w - width), share(y - top, area_h - height))
+
+
+def _overlap(a: Rect, b: Rect) -> bool:
+    return (
+        a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+    )
+
+
+def beside(
+    area: Rect,
+    anchor: Rect,
+    width: int,
+    height: int,
+    avoid: Collection[Rect] = (),
+    below: int = 0,
+    gap: int = 8,
+) -> tuple[int, int]:
+    """Top-left pixel for a box next to `anchor` that covers neither it nor `avoid`. Where there
+    is no such room, it goes over the anchor's right side, `below` pixels under its top."""
+    left, top, anchor_w, anchor_h = anchor
+    for x, y in (
+        (left + anchor_w + gap, top),
+        (left - gap - width, top),
+        (left, top + anchor_h + gap),
+        (left, top - gap - height),
+    ):
+        x, y = clamp(area, x, y, width, height)
+        if not any(_overlap((x, y, width, height), other) for other in (anchor, *avoid)):
+            return x, y
+    return clamp(area, left + anchor_w - width, top + below, width, height)

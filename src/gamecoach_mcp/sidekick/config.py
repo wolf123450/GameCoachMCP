@@ -7,6 +7,8 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
+from .hotkey import vk_code
+
 
 @dataclass
 class CaptureConfig:
@@ -173,7 +175,7 @@ class IndicatorConfig:
     flash: bool = True
     """Short on-screen toast when the screenshot tool captures."""
     badge: bool = True
-    """"GameCoach is watching" badge while watching."""
+    """The bar that says what the coach is doing, with a button for the chat."""
     position: str = "top-center"
     """One of POSITIONS, relative to the captured monitor or game window."""
     offset_percent: float = 0.0
@@ -191,8 +193,24 @@ class IndicatorConfig:
     """Where the text pop-up starts out; one of POSITIONS."""
     text_offset_percent: float = 18.0
     """Its extra distance from the edge, in percent of the height (clears a game HUD)."""
+    chat_key: str = "F7"
+    """Key that opens and closes the chat history while the game is in front; "" = none. The game
+    sees it too (see hotkey.py for the names)."""
+    clear_key: str = "F8"
+    """Key that takes the drawing off the screen, likewise."""
 
     def __post_init__(self) -> None:
+        codes = []
+        for name in ("chat_key", "clear_key"):
+            key = getattr(self, name)
+            if not isinstance(key, str):
+                raise ValueError(f"[indicator] {name} must be a key name or \"\"")  # noqa: TRY004
+            try:
+                codes += [vk_code(key)] if key.strip() else []
+            except ValueError as e:
+                raise ValueError(f"[indicator] {name}: {e}") from None
+        if len(codes) != len(set(codes)):
+            raise ValueError("[indicator] chat_key and clear_key must be different keys")
         for name in ("sound", "flash", "badge", "text", "drawing"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"[indicator] {name} must be true or false")  # noqa: TRY004

@@ -305,6 +305,16 @@ def install(monkeypatch) -> dict[str, list]:
     return calls
 
 
+def z_order(calls: dict) -> list[int]:
+    """The raised windows from front to back, after all the calls so far."""
+    order: list[int] = []
+    for hwnd, under in list(calls["under"]):
+        if hwnd in order:
+            order.remove(hwnd)
+        order.insert(order.index(under) + 1 if under in order else 0, hwnd)
+    return order
+
+
 def wait_for(cond, timeout=3.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:

@@ -15,7 +15,7 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 import mss
@@ -180,7 +180,8 @@ IGNORED_TITLES = frozenset({
     "Program Manager", "NVIDIA GeForce Overlay",
     "GameCoach overlay", "GameCoach badge", "GameCoach toast", "GameCoach text",
     "GameCoach done", "GameCoach close", "GameCoach history", "GameCoach chat",
-    "GameCoach host", "GameCoach drawing",
+    "GameCoach host", "GameCoach drawing", "GameCoach bar", "GameCoach settings",
+    "GameCoach gear", "GameCoach move",
 })
 """Desktop/system overlay windows that are never the game."""
 
@@ -206,6 +207,19 @@ def find_window(title_substring: str) -> WindowInfo | None:
     return max(matches, key=lambda w: w.width * w.height)
 
 
+def foreground_title() -> str | None:
+    """The title of the window that has the keyboard focus."""
+    if sys.platform != "win32":
+        return None
+    u = _user32()
+    hwnd = u.GetForegroundWindow()
+    if not hwnd:
+        return None
+    buffer = ctypes.create_unicode_buffer(u.GetWindowTextLengthW(hwnd) + 1)
+    u.GetWindowTextW(hwnd, buffer, len(buffer))
+    return buffer.value
+
+
 def front_window(titles: Collection[str]) -> str | None:
     """Which of these window titles (case and spacing aside) is in front of the others; None if
     none of them is open. EnumWindows lists windows from front to back."""
@@ -215,6 +229,40 @@ def front_window(titles: Collection[str]) -> str | None:
         if found is not None:
             return found
     return None
+
+
+class WindowFinder:
+    """Where the window with a given title is now, cheap enough to ask twice a second: a window
+    found once is looked at directly, and keeps counting as that game if its title changes. Call
+    it from one thread."""
+
+    SEARCH_SECONDS = 1.0
+    """At most one search through all windows in this time."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._title = ""
+        self._hwnd = self._pid = 0
+        self._next = float("-inf")
+
+    def __call__(self, title: str) -> dict | None:
+        """Its rectangle; None if it is closed, minimized or hidden."""
+        wanted = " ".join(title.split()).casefold()
+        if wanted != self._title:
+            self._title, self._hwnd, self._next = wanted, 0, float("-inf")
+        if self._hwnd:
+            win = window_info(self._hwnd)
+            # Windows gives the handle of a closed window to a new one some day.
+            if win and _window_pid(win.hwnd) == self._pid and not _is_cloaked(win.hwnd):
+                return win.region
+        if self._clock() < self._next:
+            return None
+        self._next = self._clock() + self.SEARCH_SECONDS
+        for win in list_windows():
+            if " ".join(win.title.split()).casefold() == wanted:
+                self._hwnd, self._pid = win.hwnd, _window_pid(win.hwnd)
+                return win.region
+        return None
 
 
 # --- Pixel capture ------------------------------------------------------------------------------

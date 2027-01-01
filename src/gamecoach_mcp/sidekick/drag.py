@@ -104,7 +104,8 @@ class Grip:
 
 class Draggable:
     """Lets the player drag `win` around inside `bounds()`; `on_drop()` runs after each move.
-    With a `grip`, pulling that corner resizes instead."""
+    With a `grip`, pulling that corner resizes instead. `moved()` runs at every step, to take
+    along what sits on the window."""
 
     def __init__(
         self,
@@ -112,6 +113,7 @@ class Draggable:
         bounds: Callable[[], Rect],
         on_drop: Callable[[], None],
         grip: Grip | None = None,
+        moved: Callable[[], None] = lambda: None,
     ) -> None:
         self.win = win
         self.grip = grip
@@ -120,6 +122,7 @@ class Draggable:
         self._grab = (0, 0, 0, 0)  # pointer x, y and window x, y at the press
         self._bounds = bounds
         self._on_drop = on_drop
+        self._on_step = moved
         win.set_mouse(self._press, self._motion, self._release, cursor="fleur")
 
     @property
@@ -160,6 +163,7 @@ class Draggable:
         _, _, width, height = self.win.rect
         x, y = clamp(self._bounds(), left + dx, top + dy, width, height)
         self.win.place(x, y, width, height)
+        self._on_step()
 
     def _release(self, x: int, y: int) -> None:
         try:

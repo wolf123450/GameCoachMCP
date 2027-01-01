@@ -10,7 +10,7 @@ import random
 from types import SimpleNamespace
 
 import pytest
-from faketk import FakeTk, install, wait_for
+from faketk import FakeTk, install, wait_for, z_order
 from PIL import Image, ImageDraw, ImageEnhance
 
 from gamecoach_mcp import capture, server
@@ -462,15 +462,8 @@ def test_the_text_popup_and_its_buttons_stay_above(ind, fake_tk):
     ind.show_text("look at the box")
     ind.show_drawing(boxed(), AREA, 30)
     settle(ind)
-    under = dict(fake_tk["under"])  # the latest stacking of each window
-    order, above = [], 0
-    for _ in under:
-        [hwnd] = [h for h, u in under.items() if u == above]
-        order.append(hwnd)
-        above = hwnd
-    assert order[-1] == win().hwnd
-    assert set(order[:2]) == {win("close").hwnd, win("history").hwnd}
-    assert win("text").hwnd in order
+    names = ("bar", "badge", "close", "history", "text", "drawing")
+    assert z_order(fake_tk) == [win(name).hwnd for name in names]
 
 
 def test_it_goes_after_its_time(ind):

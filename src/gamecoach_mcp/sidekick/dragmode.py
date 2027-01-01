@@ -35,6 +35,7 @@ class DragMode:
         ui = self.ui
         try:
             if not self.drags:
+                ui.settings.close()
                 ui.chat_box.begin_drag(root)
                 for kind in kinds:
                     win = ui.window(kind)
@@ -43,6 +44,7 @@ class DragMode:
                         lambda: ui.area_rect(root),
                         lambda kind=kind: self._save(root, kind),
                         self._grip(root, kind, win),
+                        ui.bar.place_button if kind == "badge" else lambda: None,
                     )
                 for kind in kinds:  # in KINDS order: the badge first, the others may dodge it
                     ui.show_sample(root, kind)
@@ -58,7 +60,7 @@ class DragMode:
                 x = left + area_w - width - round(area_w * DONE_MARGIN)
                 y = top + (area_h - height) // 2
                 done.place(x, y, width, height)
-                done.show(DONE_ALPHA)
+                ui.reveal(done, DONE_ALPHA)
                 self.raise_job = done.after(ui.follow_ms, self._keep_up)
             ui.moving_popups = True
             self._restart_timeout(root)
@@ -98,17 +100,11 @@ class DragMode:
             hide_grip(ui.windows[kind])
             ui.end_sample(root, kind)
         ui.reposition(root)
-
-    def keep_done_on_top(self) -> None:
-        """A pop-up that was just raised must not cover the way out of drag mode."""
-        if self.drags and "done" in self.ui.windows:
-            self.ui.windows["done"].raise_()
+        ui.chat_box.after_drag(root)
 
     def _keep_up(self) -> None:
         """Clicking the game beside the pop-ups can put it in front of them."""
-        for kind in self.drags:
-            self.ui.windows[kind].raise_()
-        self.keep_done_on_top()
+        self.ui.restack()
         self.raise_job = self.ui.windows["done"].after(self.ui.follow_ms, self._keep_up)
 
     def _restart_timeout(self, root: Any) -> None:
@@ -136,7 +132,6 @@ class DragMode:
                 places["chat"] = chat
         ui._update_places(places, sizes)
         self._restart_timeout(root)
-        self.keep_done_on_top()
 
     # --- resizing ----------------------------------------------------------------------------
 

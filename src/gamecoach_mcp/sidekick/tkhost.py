@@ -42,6 +42,12 @@ _WDA_EXCLUDEFROMCAPTURE = 0x11
 
 _CLOSE = object()
 
+STACK = (
+    "done", "settings", "bar", "badge", "toast", "close", "gear", "move", "history", "chat",
+    "text", "overlay", "drawing",
+)
+"""Our windows from front to back, by name without "GameCoach "."""
+
 
 # --- Win32 -------------------------------------------------------------------------------------
 
@@ -205,18 +211,17 @@ class TkHost:
             self._windows.remove(win)
         win.destroy()
 
-    def raise_beneath(self, win: ClickThroughWindow) -> None:
-        """Bring `win` to the front of the screen but behind all our other windows (on the UI
-        thread). The others are stacked first, small buttons on top, so none is ever covered."""
-        buttons = ("GameCoach done", "GameCoach close", "GameCoach history")
-        others = sorted(
-            (w for w in self._windows if w is not win), key=lambda w: w.name not in buttons
-        )
+    def restack(self) -> None:
+        """Put every visible window of ours back in front of the game, in the order of STACK (on
+        the UI thread). Each goes directly under the one before it, so none is covered by another
+        for a moment, which would flicker."""
+        order = {f"GameCoach {name}": i for i, name in enumerate(STACK)}
         above = None
-        for other in others:
-            other.raise_(under=above)
-            above = other
-        win.raise_(under=above)
+        for win in sorted(
+            (w for w in self._windows if w.visible), key=lambda w: order.get(w.name, len(order))
+        ):
+            win.raise_(under=above)
+            above = win
 
     def shutdown(self) -> None:
         with self._lock:
@@ -295,6 +300,7 @@ class ClickThroughWindow:
         self.hwnd = 0
         self.rect = (0, 0, 0, 0)  # x, y, width, height as last placed
         self.interactive = False
+        self.visible = False
         self._focus_owner = 0
         self.widgets: dict[str, Any] = {}  # kept here so destroy() releases them too
         self._exclude = exclude_from_capture
@@ -417,10 +423,15 @@ class ClickThroughWindow:
         """Where the window really is, which is what the player grabs."""
         return _window_origin(self.hwnd) or self.rect[:2]
 
-    def show(self, alpha: float, under: ClickThroughWindow | None = None) -> None:
+    def show(self, alpha: float) -> None:
+        self.appear(alpha)
+        self.raise_()
+
+    def appear(self, alpha: float) -> None:
+        """Like show, where it is in the stack; see TkHost.restack."""
         self.apply_styles()
         self.top.attributes("-alpha", alpha)
-        self.raise_(under)
+        self.visible = True
 
     def raise_(self, under: ClickThroughWindow | None = None) -> None:
         """To the front, or directly behind `under` so that it never covers that window."""
@@ -430,6 +441,7 @@ class ClickThroughWindow:
             log.exception("could not raise the window")
 
     def hide(self) -> None:
+        self.visible = False
         if self.top is not None:
             self.top.attributes("-alpha", 0.0)
 

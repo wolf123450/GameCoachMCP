@@ -107,6 +107,11 @@ class LiveSession:
         capturer = self.capturer
         return capturer.title if capturer is not None else None
 
+    def capture_waiting(self) -> bool:
+        """True while nothing is captured because the game's window is not open."""
+        capturer = self.capturer
+        return capturer is not None and capturer.waiting
+
     def _on_hotkey(self) -> None:
         now = time.monotonic()
         if self._ask_open_since is not None and now - self._ask_open_since < ASK_COALESCE_SECONDS:

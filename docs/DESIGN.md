@@ -76,29 +76,56 @@ The MCP server side is already provider-neutral: any MCP-capable client can conn
 
 ### Indicator
 The player must be able to tell when their screen is looked at: a shutter sound and toast per
-screenshot, a badge while watching. One UI thread (`tkhost.py`) owns a hidden Tk root; the caption
-overlay, toast, badge and text pop-up are click-through windows on it. All but the caption overlay
+screenshot, a bar that says so while watching. One UI thread (`tkhost.py`) owns a hidden Tk root; the caption
+overlay, toast, bar and text pop-up are click-through windows on it. All but the caption overlay
 use `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` so the model never sees them.
 
 - **Modules**: `indicator.py` (what each pop-up shows and when), `placement.py` (where it goes and
   size arithmetic, no Tk), `layout.py` (the state file, no Tk),
-  `gamelayouts.py` (which game's layout is in use, no Tk), `notices.py` (how the badge, toast
-  and Done button look at a scale), `textfit.py` (size limits and cutting text to fit),
-  `dragmode.py` (drag mode), `drag.py` (the move and resize gestures), `tkhost.py` (thread, windows,
+  `gamelayouts.py` (which game's layout is in use, no Tk), `notices.py` (how the bar, toast
+  and buttons look at a scale), `textfit.py` (size limits and cutting text to fit),
+  `controlbar.py` (the bar: its state, button, and hiding with the game), `settingspanel.py` (the
+  settings), `dragmode.py` (drag mode), `drag.py` (the move and resize gestures), `tkhost.py` (thread, windows,
   Win32 styles), `chatbox.py` (the text pop-up and history: states, buttons, timers),
   `chatpanel.py` (drawing and scrolling the history), `chatlog.py` (the messages, no Tk),
   `theme.py` (colours).
+- **Bar** (`controlbar.py`; "badge" in the config, state file and code): up from the first use of
+  the `Indicator`, not from server start, because idle servers of other sessions must show nothing.
+  - *State* is derived each time it is drawn, never stored: note (3 s) before drawing before
+    watching, waiting or idle. Whether something is captured is asked of the capturer
+    (`Watch.waiting`), and any doubt counts as capturing, so it cannot say "not watching" while
+    capturing. Red is used only while capturing.
+  - *Width* is that of the longest text, measured on a label that is never shown, so the button does
+    not shift. The button is a window of its own, so that the rest stays click-through. In drag mode
+    it is click-through too, and a drag can start on it.
+  - *Hiding*: twice a second `capture.WindowFinder` gives the known game's window. None (closed or
+    minimized) hides the bar unless something is captured; otherwise the answer replaces the last
+    captured rectangle, so an old one is never used for a game that is gone. A screenshot of a
+    monitor while the game is gone shows the bar on that monitor. While hidden it still looks for
+    another known game every 2 s. Pop-ups on its preset keep their distance, so they do not jump.
+- **Settings** (`settingspanel.py`): one canvas, like the history. Its font does not follow the text
+  size and it stays where it opened, so its buttons do not move under the pointer. It belongs to the
+  history and goes with it. Clearing the drawing calls the server's annotator through a callback, so
+  that its watcher stops too. Sound, notice and volume are `Prefs` in the state file, for all games.
+- **Stacking** (`TkHost.restack`): one fixed order for all our windows (`STACK`), each placed
+  directly under the one before. Whoever has a timer to get back in front of the game calls it, so
+  overlapping windows do not take turns on top.
 - **Text pop-up** (`show_text`): for a coach whose voice comes from another app, so it is separate
   from `say` and the `[output]` settings. Height is bounded by cutting the text until Tk's measured
   height fits; trial cuts are measured on a label that is never shown, so they do not flicker.
 - **Chat history** (`show_chat`, or the pop-up's history button): at most 200 messages in memory,
   never on disk. The pop-up is hidden, compact (click-through text plus two small button windows) or
   history (one interactive window, under the same buttons). The panel is drawn on one canvas, so no
-  widget can take the keyboard focus; header and footer are drawn over the messages to clip them.
+  widget can take the keyboard focus. Two more buttons start drag mode and open the settings; after
+  drag mode started there the history opens again at the same reading position. Header
+  and footer are drawn over the messages to clip them.
   Scroll position is remembered as the message at the top plus a distance into it, so new and
   dropped messages do not move what is being read. The panel uses the text pop-up's place; a dragged
   place is a fraction of the free room, so the larger box always covers the compact one. A failure
   while drawing hides every chat window, so none is left taking clicks.
+- **Keys** (`popupkeys.py`): a thread polls `chat_key` and `clear_key`, and acts only if the
+  foreground window is a known game. It starts with the indicator, not the server, because every
+  open Claude session runs its own server and an unused one must not react.
 - **Sizes**: independent of places. The badge and toast have a scale factor (fonts, padding and dot
   together; limited to what fits the captured area). The text pop-up and history have a maximum
   width and height as shares of the captured area; in drag mode the text window is that whole box,

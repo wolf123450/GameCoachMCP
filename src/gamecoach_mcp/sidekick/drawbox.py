@@ -43,12 +43,14 @@ class DrawBox:
         try:
             self._cancel(win)
             self._render(win, drawn, area)
-            win.show(_ALPHA)
-            self.ui.stack_below_popups(win)
-            self._jobs["expire"] = win.after(round(seconds * 1000), self.hide)
+            self.ui.reveal(win, _ALPHA)
+            self._jobs["expire"] = win.after(
+                round(seconds * 1000), lambda: self.hide(root)
+            )
             self._keep_up(win)
+            self.ui.drawing_changed(root)
         except Exception:
-            self.hide()  # never leave a half-drawn picture over the game
+            self.hide(root)  # never leave a half-drawn picture over the game
             raise
 
     def move(self, root: Any, area: Rect) -> None:
@@ -58,7 +60,7 @@ class DrawBox:
             (x, y), (width, height) = self._offset, self._size
             win.place(area[0] + x, area[1] + y, width, height)
 
-    def hide(self, root: Any = None) -> None:
+    def hide(self, root: Any) -> None:
         win = self.ui.windows.get("drawing")
         if win is None:
             return
@@ -67,6 +69,11 @@ class DrawBox:
         canvas = win.widgets.get("canvas")
         if canvas is not None:
             canvas.delete("all")
+        self.ui.drawing_changed(root)
+
+    @property
+    def showing(self) -> bool:
+        return bool(self._jobs)
 
     def _cancel(self, win: Any) -> None:
         for job in self._jobs.values():
@@ -77,7 +84,7 @@ class DrawBox:
         """A game can put itself in front, for example when it is clicked."""
 
         def raise_again() -> None:
-            self.ui.stack_below_popups(win)
+            self.ui.restack()
             self._jobs["raise"] = win.after(self.ui.follow_ms, raise_again)
 
         self._jobs["raise"] = win.after(self.ui.follow_ms, raise_again)

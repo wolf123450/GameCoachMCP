@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from ..buffer import FrameBuffer
-from ..capture import front_window
+from ..capture import WindowFinder, front_window
 from ..capturer import Capturer
 from ..frames import Frame
 from ..providers import ProviderError, create_model
@@ -58,8 +58,12 @@ class Sidekick:
         loop = asyncio.get_running_loop()
         capturer = Capturer(self.cfg.capture, self.buffer, lambda f: self._on_frame(loop, f))
         capturer.start()
-        indicator = Indicator(self.cfg.indicator, find_game=front_window)
-        indicator.show_watching(lambda: capturer.area, lambda: capturer.title)
+        indicator = Indicator(
+            self.cfg.indicator, find_game=front_window, window_area=WindowFinder()
+        )
+        indicator.show_watching(
+            lambda: capturer.area, lambda: capturer.title, lambda: capturer.waiting
+        )
         tasks: list[asyncio.Task] = []
         if self.cfg.trigger.hotkey:
             tasks.append(asyncio.create_task(

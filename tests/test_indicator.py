@@ -180,17 +180,18 @@ def test_toast_flashes_hides_and_is_excluded(make, fake_tk, sounds, monkeypatch)
     [label] = toast.children
     assert label.opts["text"] == "GameCoach took a screenshot"
     assert toast.alpha == indicator._TOAST_ALPHA and label.opts["bg"] == indicator._FLASH_BG
-    assert xy(toast) == (300, 66)  # top centre of the captured rectangle
+    assert xy(toast) == (300, 66 + 68)  # top centre of the captured rectangle, under the bar
     assert fake_tk["exclude"] and fake_tk["click_through"]
     assert wait_for(lambda: label.opts["bg"] == indicator._BG)
     assert wait_for(lambda: toast.alpha == 0.0)
     ind.screenshot_taken(None)  # the window is reused
     settle(ind)
-    assert len(windows("GameCoach toast")) == 1 and xy(toast) == (760, 16)
+    assert len(windows("GameCoach toast")) == 1 and xy(toast) == (760, 16 + 68)
 
 
 def test_badge_shows_follows_moves_and_hides(make, fake_tk, sounds, monkeypatch):
     monkeypatch.setattr(indicator, "FOLLOW_MS", 10)
+    monkeypatch.setattr(indicator, "NOTE_MS", 10)
     area = {"left": 0, "top": 0, "width": 1000, "height": 800}
     ind = make()
     ind.show_watching(lambda: dict(area))
@@ -214,7 +215,8 @@ def test_badge_shows_follows_moves_and_hides(make, fake_tk, sounds, monkeypatch)
     assert xy(windows("GameCoach toast")[0]) == (516, 800 - 60 - 16 - 68)
     ind.hide_watching()
     settle(ind)
-    assert badge.alpha == 0.0
+    assert badge.alpha == indicator._BADGE_ALPHA  # the bar stays, and says so
+    assert wait_for(lambda: label.opts["text"] == "GameCoach is not watching")
     area["left"] = 0
     settle(ind)
     assert xy(badge) == (516, 724)  # no longer following
@@ -262,7 +264,7 @@ def test_broken_tk_and_sound_are_only_logged(make, fake_tk, monkeypatch, caplog)
 
 def test_failed_capture_exclusion_still_shows(make, fake_tk, sounds, monkeypatch, caplog):
     monkeypatch.setattr(tkhost, "_exclude_from_capture", lambda hwnd: False)
-    ind = make()
+    ind = make(badge=False)
     ind.screenshot_taken(None)
     settle(ind)
     assert windows("GameCoach toast")[0].alpha == indicator._TOAST_ALPHA
@@ -382,6 +384,9 @@ class FakeSession:
 
     def capture_title(self):
         return None
+
+    def capture_waiting(self):
+        return False
 
     @property
     def running(self):

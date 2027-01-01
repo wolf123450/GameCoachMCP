@@ -67,6 +67,10 @@ def rect(ind, kind):
     return ind._wins[kind].rect
 
 
+def clickable(ind):
+    return {k for k, w in ind._wins.items() if w.interactive}
+
+
 def label(kind):
     return next(c for c in win(kind).children if "text" in c.opts)
 
@@ -293,8 +297,8 @@ def test_following_screenshots_and_watching_do_not_fight_a_resize(make, fake_tk,
     ind.screenshot_taken(AREA)
     ind.show_text("hello")
     settle(ind)
-    job = ind._badge_job
-    assert wait_for(lambda: ind._badge_job != job)
+    ticks = ind.bar._ticks
+    assert wait_for(lambda: ind.bar._ticks > ticks + 1)
     ind.hide_watching()
     settle(ind)
     assert rect(ind, "badge") == (*spots["badge"], 600, 90)
@@ -328,7 +332,7 @@ def test_a_failed_save_mid_resize_still_gives_the_clicks_back(make, monkeypatch,
     ind.finish_drag()
     settle(ind)
     assert "could not save a dragged pop-up" in caplog.text
-    assert not any(w.interactive for w in ind._wins.values()) and not ind.pending
+    assert clickable(ind) == {"bar"} and not ind.pending
 
 
 # ---- the text pop-up ---------------------------------------------------------------------------
@@ -508,7 +512,7 @@ def test_a_drawing_failure_mid_resize_leaves_nothing_clickable(make, monkeypatch
     monkeypatch.setattr(ind.chat_box.panel, "draw", boom)
     with pytest.raises(RuntimeError):
         fire(ind, "chat", MOTION, 100, 100)
-    assert not any(w.interactive for w in ind._wins.values())
+    assert clickable(ind) == {"bar"}
     assert not ind.history_open and not ind.pending
 
 

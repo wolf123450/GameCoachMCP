@@ -92,8 +92,8 @@ You can always tell when the coach sees your screen:
 
 - **Screenshot:** each time the `screenshot` tool captures, you hear a quiet shutter click and see
   "GameCoach took a screenshot" for about a second. This happens after the capture.
-- **Watching:** from `start_watching` until `stop_watching`, a small "GameCoach is watching" badge
-  with a red dot stays on screen. The standalone program shows it while it runs.
+- **Watching:** from `start_watching` until `stop_watching`, the GameCoach bar says "GameCoach is
+  watching", with a red border and a pulsing red dot. See [The GameCoach bar](#the-gamecoach-bar).
 
 Both start at the top centre of the captured monitor or game window. Say "move it to the top left"
 (or any of top/bottom with left/center/right), or "a bit lower" to clear your game's icons
@@ -103,11 +103,36 @@ the places from `sidekick.toml` again.
 
 The notices are click-through, never take focus and are hidden from screen captures (Windows 10
 version 2004 or later; this also hides them from recording and streaming software). The text pop-up
-and drag mode below behave the same way, except that the text's two buttons, the open chat history
-and drag mode accept the mouse. Like the
+and drag mode below behave the same way, except that the small buttons, the open chat history and
+settings, and drag mode accept the mouse. Like the
 captions, they are usually invisible over exclusive-fullscreen games, though the sound still plays.
-Turn each one off, or change the volume, under `[indicator]` in `sidekick.toml`. These settings are
+Turn each one off, or change the volume, in the [settings panel](#settings-panel) (sound and notice)
+or under `[indicator]` in `sidekick.toml`. These settings are
 separate from `[output]`. Windows only; on other systems nothing is shown.
+
+### The GameCoach bar
+
+The bar appears the first time the coach does something in a session, and stays until the server
+closes. Its text says what is happening:
+
+| Text | Meaning |
+| --- | --- |
+| GameCoach is not watching | Nothing is being captured. |
+| GameCoach is watching | Live watching. Only now are the border and dot red. |
+| GameCoach waits for the game | Watching was started, but the game's window is not open. |
+| GameCoach took a screenshot | Shown for 3 seconds. |
+| GameCoach checked the screen | It compared the screen with its last image before drawing. |
+| GameCoach drew on the screen | A drawing is up (the dot is still red if it is also watching). |
+
+The button at its left end opens the chat history, and closes it again. Only that button takes
+clicks. If the text pop-up is turned off, it opens the settings instead.
+
+The bar hides while the game's window is closed or minimized, and comes back with it. It stays
+visible whenever something is being captured. Move and resize it in drag mode like the other
+pop-ups, or turn it off with `badge = false`.
+
+Each open Claude session runs its own server. If you use the coach in two sessions, each has its
+own bar, which only speaks for its own session.
 
 ### Text pop-up
 
@@ -131,8 +156,10 @@ time, newest at the bottom. Your lines appear when the coach passes them along w
 60% of the captured height, opens from the pop-up's saved place and stays on screen. To resize it,
 drag the grip in its bottom right corner (no drag mode needed); it then keeps that width, height and
 spot, until you move the text pop-up, which takes it along at the new size. It does not time out. The
-same button goes back to the small pop-up, and the **X** closes it; "show me the chat" brings it
-back.
+same button goes back to the small pop-up, and the **X** closes it; the button on the GameCoach bar
+or "show me the chat" brings it back. Two more buttons are only on the open history: one starts
+[drag mode](#moving-and-resizing-the-pop-ups-with-the-mouse) (the history comes back when you are
+done), and the gear opens the settings.
 
 The bar on the right shows where you are; drag it, or scroll with the mouse wheel or the up and
 down buttons at the bottom. The wheel reaches the panel
@@ -142,11 +169,31 @@ older ones, the panel stays put and shows **New message**; click it to jump down
 the panel takes the mouse (so clicks on it do not reach the game), but never the keyboard. As with
 drag mode, your game must show a mouse cursor for you to click. Starting drag mode closes the panel.
 
+### Settings panel
+
+The gear on the chat history opens a small panel beside it; the gear or the panel's **X** closes it.
+
+- **Text size**, for the game in use.
+- **Shutter sound**, its **volume** and the **screenshot notice**, for all games.
+- **Clear the drawing**, **Move and resize the pop-ups**, and **Default places** for the game in use
+  (places and sizes; it asks for a second click, because your own are lost).
+
+Changes apply at once. They are remembered in `.indicator_state.json` and win over `sidekick.toml`.
+If the file cannot be written, the panel says so and the change lasts until the server restarts.
+
+### Keys for the pop-ups
+
+While the game is in front, **F7** opens the chat history and closes it again, and **F8** clears
+what the coach drew on the screen, without asking the coach. Change them with `chat_key` and
+`clear_key` under `[indicator]` (`""` turns one off; reconnect the server afterwards). The game
+receives the keys too, so pick ones it does not use. They start working once the coach has taken a
+screenshot, watched or shown something in this session.
+
 ### Moving and resizing the pop-ups with the mouse
 
-Say "let me move the pop-ups". The badge, screenshot notice and text pop-up appear with yellow
+Say "let me move the pop-ups", or click the move button on the chat history. The GameCoach bar, screenshot notice and text pop-up appear with yellow
 borders, sample content and a grip in the bottom right corner. Drag each where you want it, or pull
-its grip to resize it, with the top left corner staying put: the badge and screenshot notice scale as
+its grip to resize it, with the top left corner staying put: the bar and screenshot notice scale as
 a whole (0.6 to 2.5 times), and the text pop-up's grip sets the largest width and height it may take
 (the words wrap to the width and are cut at the height; the letters stay the same size, and short
 texts still get a smaller box). A pop-up stops growing at the screen edge, so move it away first if
@@ -281,7 +328,7 @@ minimized or closed). It follows a window that moves. Notes:
 | `game_summary` | Returns the session's highlight frames, labelled, for writing the recap. |
 | `stop_watching` | Stops the sidekick and reports stats. Highlights stay for `game_summary`. |
 | `set_text_size` | Makes the text of the pop-up and chat history bigger or smaller, or a given size. |
-| `set_indicator_position` | Moves the watching badge and screenshot notice, or with `popup` the text pop-up or all. |
+| `set_indicator_position` | Moves the GameCoach bar and screenshot notice, or with `popup` the text pop-up or all. |
 | `show_text` | Shows text in an on-screen pop-up for a while and adds it (with `player_said`) to the chat history; empty text hides it. |
 | `show_chat` | Opens the chat history on screen, or with `show=false` closes it. |
 | `move_popups` | Starts drag mode, so the player can move and resize the pop-ups with the mouse. |
@@ -305,13 +352,14 @@ This project captures your screen. MCP captures go only to the MCP client you co
 frames go only to the model provider you configure. No captured image is written to disk. While a
 drawing is on screen, the server also looks at that area about twice a second to see whether it
 changed; those images stay in memory and are sent nowhere. The
-server writes after-game recaps (text only) in `summaries/`, and the pop-up places you chose in
-`.indicator_state.json`. The chat
+server writes after-game recaps (text only) in `summaries/`, and the pop-up places and settings you chose
+in `.indicator_state.json`. While a game is in use, it asks Windows about twice a second where that
+game's window is, to place or hide the GameCoach bar. The chat
 history (the text passed to `show_text`, both the coach's and yours) is kept in memory only, at most
 200 messages, is never written to disk, and is gone when the server stops.
 
 By default you are told when your screen is captured: a sound and notice for each screenshot, and
-a badge while watching (see [Knowing when it is looking](#knowing-when-it-is-looking)). If you turn
+a red bar while watching (see [Knowing when it is looking](#knowing-when-it-is-looking)). If you turn
 those off under `[indicator]`, captures happen silently.
 
 ## License

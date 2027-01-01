@@ -36,7 +36,7 @@ overlay = false                     # on-screen captions; needs a borderless/win
 [indicator]                         # so you can tell when the coach looks at your screen
 sound = true                        # camera-shutter sound on each screenshot
 flash = true                        # short "GameCoach took a screenshot" notice
-badge = true                        # "GameCoach is watching" while watching
+badge = true                        # the bar that says what the coach does, with a chat button
 position = "top-center"             # top-left | top-center | top-right | bottom-left |
                                     # bottom-center | bottom-right (of the captured screen/window)
 offset_percent = 0                  # 0 to 40: distance from the top/bottom edge, % of height
@@ -46,8 +46,11 @@ drawing = true                      # boxes and paths over the game (draw_on_scr
 text_size = 20                      # 8 to 72: points on a 1080p screen; scales with resolution
 text_position = "bottom-center"     # same choices as position
 text_offset_percent = 18            # 0 to 40: raised to clear the game's HUD
-# Places, sizes and text size chosen by voice or by dragging are saved per game in
-# .indicator_state.json and win over these.
+chat_key = "F7"                     # opens and closes the chat history; "" turns it off
+clear_key = "F8"                    # clears the drawing; both work only with the game in front,
+                                    # and the game sees them too, so pick keys it doesn't use
+# Places, sizes and text size chosen by voice, by dragging or in the settings panel are saved per
+# game in .indicator_state.json and win over these; so do sound, flash and volume, for all games.
 
 [voice_input]                       # push-to-talk; needs: pip install -e ".[voice]"
 enabled = false

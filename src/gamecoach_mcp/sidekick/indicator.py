@@ -1,15 +1,15 @@
 """The coach's on-screen pop-ups: what tells the player it is looking, and what it says.
 
-A screenshot plays a shutter sound and flashes a short toast; live watching keeps a small
-"GameCoach is watching" badge up; show_text puts the coach's words on screen for a while, with a
+A screenshot plays a shutter sound and flashes a short toast; a small bar (the "badge") says what
+the coach is doing and has a button for the chat (controlbar.py); show_text puts the coach's words on screen for a while, with a
 chat history that opens from it (chatbox.py). Drag mode (dragmode.py) lets the player move and
-resize them. The windows are click-through, never take focus and
-are left out of screen captures; only the text's two buttons, the open history and, in drag mode,
-the pop-ups being moved take the mouse. Nothing here ever raises into the caller
+resize them; settingspanel.py is the settings. The windows are click-through, never take focus and
+are left out of screen captures; only the small buttons, the open history and settings and, in drag
+mode, the pop-ups being moved take the mouse. Nothing here ever raises into the caller
 for a screen problem: a broken pop-up is only logged.
 
 Each pop-up starts at the place in sidekick.toml. A place, size or text size chosen while running
-(the tools, or dragging) is remembered per game in a small state file and wins over the config; see
+(the tools, the settings, or dragging) is remembered per game in a small state file and wins over the config; see
 layout.py and gamelayouts.py.
 """
 
@@ -34,6 +34,7 @@ from .config import (
     check_offset,
     normalize_position,
 )
+from .controlbar import NOTE_MS, ControlBar, Watch
 from .drag import Draggable
 from .dragmode import DragMode
 from .drawbox import DrawBox
@@ -49,6 +50,7 @@ from .placement import (
     corner,
     locate,
 )
+from .settingspanel import SettingsPanel
 from .shapes import Shape
 
 __all__ = ["Indicator", "corner"]
@@ -60,24 +62,25 @@ STATE_PATH = REPO_ROOT / ".indicator_state.json"
 _BG, _FG, _DRAG = theme.BG, theme.FG, theme.DRAG
 _FLASH_BG, _FLASH_FG = notices.FLASH_BG, notices.FLASH_FG
 _DOT, _DOT_DIM = notices.DOT, notices.DOT_DIM
-_BADGE_ALPHA, _TOAST_ALPHA = 0.95, 0.92
+_BADGE_ALPHA, _TOAST_ALPHA = theme.BAR_ALPHA, 0.92
 _TEXT_ALPHA = theme.TEXT_ALPHA
 _GAP = 8
-"""Space between the badge and a pop-up that uses the same preset."""
+"""Space between the bar and a pop-up that uses the same preset."""
 
 FLASH_MS = 90
-BADGE_FLASH_MS = 400
-"""The badge starts out white for this long, so the player notices it appear."""
 TOAST_MS = 1200
 FOLLOW_MS = 500
-"""How often the badge follows the captured window (and its dot pulses every other time)."""
+"""How often the bar follows the game's window (and its dot pulses every other time)."""
 DRAG_TIMEOUT_MS = 120_000
 """Drag mode ends by itself after this long without a drop."""
 
 Area = dict | None
 """An mss-style {left, top, width, height} rectangle; None = the primary monitor."""
 
-_NAMES = {"badge": "watching badge", "toast": "screenshot notice", "text": "text pop-up"}
+WindowArea = Callable[[str], Area]
+"""Where the window with this title is now; None if it is closed or minimized. UI thread only."""
+
+_NAMES = {"badge": "GameCoach bar", "toast": "screenshot notice", "text": "text pop-up"}
 _TARGETS = {"indicator": ("badge", "toast"), "text": ("text",), "all": KINDS}
 _TEXT_STEPS = {"bigger": 1.2, "larger": 1.2, "smaller": 1 / 1.2}
 
@@ -99,14 +102,20 @@ class Indicator:
         state_path: Path = STATE_PATH,
         supported: bool | None = None,
         find_game: FindGame | None = None,
+        window_area: WindowArea | None = None,
+        clear_drawing: Callable[[], object] | None = None,
     ) -> None:
+        """`clear_drawing` is what the settings' button calls: whoever drew should stop watching
+        the drawing too. Without it the drawing is only hidden."""
         self.cfg = cfg
         self.supported = sys.platform == "win32" if supported is None else supported
         self.layouts = GameLayouts(state_path, find_game)
         self._host: tkhost.TkHost | None = None
-        self._watch_area: Callable[[], Area] | None = None  # set while watching
-        self._watch_title: Callable[[], str | None] | None = None  # likewise
-        self._last_area: Area = None  # the most recent captured rectangle
+        self.watch: Watch | None = None
+        """Set while watching."""
+        self.window_area = window_area
+        self.clear_drawing = clear_drawing or self.hide_drawing
+        self._last_area: Area = None  # where the game is, or what was captured last
         self.moving_popups = False
         """True while drag mode is on."""
         self.chat = ChatLog()
@@ -114,21 +123,21 @@ class Indicator:
         self.chat_box = ChatBox(self, self.chat)
         self._drag_mode = DragMode(self)
         self._draw_box = DrawBox(self)
+        self.bar = ControlBar(self)
+        self.settings = SettingsPanel(self)
         self._forget_windows()
 
     def _forget_windows(self) -> None:
         """Reset all window state. Below this point: UI thread only."""
         self._wins: dict[str, tkhost.ClickThroughWindow] = {}
-        self._badge_area: Callable[[], Area] | None = None  # set while the badge is up
-        self._badge_size = (0, 0)
-        self._badge_job: Any = None
-        self._ticks = 0
         self._toast_area: Area = None
         self._toast_jobs: list = []
         self._toast_visible = False
         self.chat_box.forget()
         self._drag_mode.forget()
         self._draw_box.forget()
+        self.bar.forget()
+        self.settings.forget()
         self.pending: dict[str, Size] = {}
         """Sizes being pulled at this moment; they win over the remembered ones."""
 
@@ -171,13 +180,33 @@ class Indicator:
     def text_size(self) -> float:
         return self._layout.text_size or self.cfg.text_size
 
+    @property
+    def sound(self) -> bool:
+        chosen = self.layouts.prefs.sound
+        return self.cfg.sound if chosen is None else chosen
+
+    @property
+    def notice(self) -> bool:
+        """Is the screenshot notice on?"""
+        chosen = self.layouts.prefs.notice
+        return self.cfg.flash if chosen is None else chosen
+
+    @property
+    def volume(self) -> float:
+        chosen = self.layouts.prefs.volume
+        return self.cfg.volume if chosen is None else chosen
+
+    def choose(self, **prefs: bool | float) -> bool:
+        """Set sound, notice or volume, for all games. False if it could not be remembered."""
+        return self.layouts.change_prefs(**prefs)
+
     def _configured(self, kind: str) -> Preset:
         if kind == "text":
             return Preset(self.cfg.text_position, self.cfg.text_offset_percent)
         return Preset(self.cfg.position, self.cfg.offset_percent)
 
     def enabled(self, kind: str) -> bool:
-        return {"badge": self.cfg.badge, "toast": self.cfg.flash, "text": self.cfg.text}[kind]
+        return {"badge": self.cfg.badge, "toast": self.notice, "text": self.cfg.text}[kind]
 
     def describe(self, target: str = "") -> str:
         """Where the pop-ups of `target` are now, in words."""
@@ -201,35 +230,60 @@ class Indicator:
         if not self.supported:
             return
         self._sync_game(title)
-        if area is not None:
+        # A monitor was captured, but the game's window may be open and a better place.
+        ask = title is None and self.cfg.badge and self.window_area is not None
+        if area is not None and not (ask and self.game):
             self._last_area = area
-        if self.cfg.sound:
+        self.play_sound()
+        if self.cfg.badge:
+            self._wake()
+            self._post(
+                lambda root: self.bar.captured(root, area, title is not None), "update the bar"
+            )
+        if self.notice:
+            self._post(lambda root: self._show_toast(root, area), "show the screenshot toast")
+
+    def play_sound(self) -> None:
+        if self.sound:
             try:
-                shutter.play_shutter(self.cfg.volume)
+                shutter.play_shutter(self.volume)
             except Exception:
                 log.warning("could not play the shutter sound", exc_info=True)
-        if self.cfg.flash:
-            self._post(lambda root: self._show_toast(root, area), "show the screenshot toast")
+
+    def screen_checked(self) -> None:
+        """Call after a look at the screen that is no screenshot for the coach."""
+        if self.supported and self.cfg.badge and self.watch is None and not self.drawing_up:
+            self._wake()
+            self._post(lambda root: self.bar.note(root, "checked"), "update the bar")
+
+    def _wake(self) -> None:
+        """From the first use on, the bar is there."""
+        if self.supported and self.cfg.badge:
+            self._post(self.bar.start, "show the bar")
 
     def show_watching(
         self,
         area: Callable[[], Area] | None = None,
         title: Callable[[], str | None] | None = None,
+        waiting: Callable[[], bool] | None = None,
     ) -> None:
-        """Show the badge; `area` is polled so it follows the captured window, and `title` (that
-        window's) so that its game's layout is used."""
+        """Say so in the bar, until hide_watching. `area` is polled so it follows the captured
+        window, `title` (that window's) so that its game's layout is used, and `waiting` is true
+        while nothing is captured because the window is not open."""
         if not self.supported:
             return
-        self._watch_area = area or (lambda: None)
-        self._watch_title = title
+        self.watch = Watch(
+            area or (lambda: None), title or (lambda: None), waiting or (lambda: False)
+        )
         self._sync_game()
         if self.cfg.badge:
-            self._post(lambda root: self._show_badge(root, area), "show the watching badge")
+            self._post(lambda root: self.bar.start(root, flash=True), "show the bar")
 
     def hide_watching(self) -> None:
-        self._watch_area = self._watch_title = None
+        """Call when nothing is captured any more."""
+        self.watch = None
         if self._host is not None:
-            self._post(self._hide_badge, "hide the watching badge")
+            self._post(self.bar.update, "update the bar")
 
     def show_text(self, text: str, player_said: str = "") -> float | None:
         """Put `text` in the text pop-up, replacing what is there; empty text hides it. Both it
@@ -238,6 +292,7 @@ class Indicator:
         if not self.supported or not self.cfg.text:
             return None
         self._sync_game()
+        self._wake()
         text = tidy(text)
         with self._chat_lock:
             self.chat.add(text, player_said)
@@ -263,8 +318,18 @@ class Indicator:
         if self.moving_popups:
             return False
         self._sync_game()
+        self._wake()
         self._post(self.chat_box.open_history, "open the chat history")
         return True
+
+    def toggle_chat(self) -> bool | None:
+        """Open the chat history, or close it if it is open; see show_chat."""
+        return self.show_chat(not self.history_open)
+
+    @property
+    def known_games(self) -> set[str]:
+        """Window titles of the game in use and of those with a layout of their own."""
+        return {*self.layouts.games, *([self.game] if self.game else [])}
 
     def set_text_size(self, size: float | str) -> bool:
         """Set the text size of the text pop-up and chat history: points at 1080 lines (kept
@@ -286,6 +351,7 @@ class Indicator:
         if chosen is not None:
             chosen = min(TEXT_SIZE_MAX, max(TEXT_SIZE_MIN, chosen))
         saved = self.layouts.change(lambda old: old._replace(text_size=chosen))
+        self._wake()
         self._refresh("resize the text")
         return saved
 
@@ -298,6 +364,7 @@ class Indicator:
         `seconds`, replacing what was drawn. False if drawing is off or unsupported."""
         if not self.supported or not self.cfg.drawing:
             return False
+        self._wake()
         self._post(
             lambda root: self._draw_box.show(root, drawn, area, seconds), "draw on the screen"
         )
@@ -312,6 +379,10 @@ class Indicator:
         if self._host is not None:
             self._post(self._draw_box.hide, "clear the drawing")
 
+    @property
+    def drawing_up(self) -> bool:
+        return self._draw_box.showing
+
     def start_drag(self) -> tuple[str, ...]:
         """Let the player drag the pop-ups. Returns the ones offered (empty: none to move)."""
         kinds = tuple(k for k in KINDS if self.enabled(k))
@@ -324,6 +395,7 @@ class Indicator:
             return ()
         self._sync_game()  # not again until it ends, so every drop is saved for the same game
         self.moving_popups = True
+        self._wake()
         self._post(lambda root: self._begin_drag(root, kinds), "start drag mode")
         return kinds
 
@@ -364,6 +436,7 @@ class Indicator:
                 chosen = normalize_position(name)
                 updates[kind] = Preset(chosen, self._offset_for(lead, chosen, offset_percent))
             saved = self._update_places(updates)
+        self._wake()
         self._refresh("move the indicator")
         return saved
 
@@ -424,7 +497,8 @@ class Indicator:
         if not self.supported or self.dragging:
             return
         try:
-            title = (self._watch_title and self._watch_title()) or title
+            watch = self.watch
+            title = (watch and watch.title()) or title
             changed = self.layouts.use(title) if title else self.layouts.detect()
         except Exception:
             log.warning("could not tell which game this is", exc_info=True)
@@ -453,14 +527,23 @@ class Indicator:
         return area["left"], area["top"], area["width"], area["height"]
 
     def _current_area(self) -> Area:
-        """What is being captured; when not watching, what was captured last."""
-        watch = self._watch_area
+        """What is being captured; otherwise where the game is, or what was captured last."""
+        watch = self.watch
         if watch is None:
             return self._last_area
-        area = watch()
+        area = watch.area()
         if area is not None:
             self._last_area = area
+        elif watch.waiting():
+            return self._last_area
         return area
+
+    def game_at(self, area: dict) -> None:
+        """The game's window is here now: the pop-ups go along."""
+        old = self._last_area
+        self._last_area = area
+        if old is None or any(old[k] != area[k] for k in ("left", "top", "width", "height")):
+            self._refresh("follow the game")
 
     def _window(
         self, kind: str, build: Callable[[tkhost.ClickThroughWindow], None] | None = None
@@ -481,13 +564,25 @@ class Indicator:
     _build_toast = staticmethod(notices.build_toast)
     _build_done = staticmethod(notices.build_done)
 
-    def stack_below_popups(self, win: tkhost.ClickThroughWindow) -> None:
-        """Bring the drawing to the front, but behind every other window of ours."""
-        self._host.raise_beneath(win)
+    def restack(self) -> None:
+        """Everything of ours back in front of the game, in its fixed order."""
+        self._host.restack()
 
-    # What the ChatBox, DragMode and DrawBox need from here.
+    def reveal(self, win: tkhost.ClickThroughWindow, alpha: float) -> None:
+        win.appear(alpha)
+        self.restack()
+
+    def drawing_changed(self, root: Any) -> None:
+        """The drawing went up or away."""
+        try:
+            self.bar.drawing_changed()
+        except Exception:
+            log.warning("could not update the bar", exc_info=True)
+
+    # What the ChatBox, ControlBar, SettingsPanel, DragMode and DrawBox need from here.
 
     window = _window
+    sync_game = _sync_game
 
     @property
     def windows(self) -> dict[str, tkhost.ClickThroughWindow]:
@@ -506,6 +601,10 @@ class Indicator:
         return FOLLOW_MS
 
     @property
+    def note_ms(self) -> int:
+        return NOTE_MS
+
+    @property
     def drag_timeout_ms(self) -> int:
         return DRAG_TIMEOUT_MS
 
@@ -513,14 +612,15 @@ class Indicator:
         return self._rect(root, self._current_area())
 
     def dodge(self, kind: str) -> int:
-        """Extra distance that keeps the toast or text clear of a badge on the same preset."""
-        badge_up = self._badge_area is not None or "badge" in self.drags
+        """Extra distance that keeps the toast or text clear of the bar on the same preset, also
+        while it is hidden, so that they do not jump."""
+        badge_up = self.bar.on or "badge" in self.drags
         mine, badge = self.place_of(kind), self.place_of("badge")
         if kind == "badge" or not badge_up or "badge" not in self._wins:
             return 0
         if not isinstance(mine, Preset) or not isinstance(badge, Preset):
             return 0
-        return self._badge_size[1] + _GAP if mine.position == badge.position else 0
+        return self.bar.size[1] + _GAP if mine.position == badge.position else 0
 
     def place_popup(self, root: Any, kind: str) -> None:
         win = self._wins[kind]
@@ -538,7 +638,7 @@ class Indicator:
         else:
             width, height = self.chat_box.popup_size()
         if kind == "badge":
-            self._badge_size = (width, height)
+            self.bar.size = (width, height)
         if dragged is not None and dragged.dragging:  # the pointer decides where it is
             x, y = clamp(area, win.rect[0], win.rect[1], width, height)
         else:
@@ -546,11 +646,13 @@ class Indicator:
         win.place(x, y, width, height)
         if kind == "text":
             self.chat_box.place_buttons(root)
+        elif kind == "badge":
+            self.bar.place_button()
 
     def reposition(self, root: Any) -> None:
         """Lay out again whatever is on screen."""
         up = {
-            "badge": self._badge_area is not None,
+            "badge": self.bar.visible,
             "toast": self._toast_visible,
         }
         for kind in KINDS:  # the badge first: the others may dodge it
@@ -558,66 +660,15 @@ class Indicator:
                 self.chat_box.reposition(root)
             elif kind in self._wins and (up.get(kind) or kind in self.drags):
                 self.place_popup(root, kind)
+        self.settings.reposition(root)
 
     def _destroy(self, root: Any, host: tkhost.TkHost) -> None:
+        self.chat_box.stay_closed()
         self._drag_mode.end(root)
         self.chat_box.finish_resize()
-        self._hide_badge(root)
         for win in self._wins.values():
             host.discard(win)  # cancels its timers
         self._forget_windows()
-
-    # --- UI thread: badge ------------------------------------------------------------------
-
-    def _dress_badge(self) -> None:
-        notices.dress_badge(
-            self._wins["badge"], "badge" in self.drags, self._badge_area is not None
-        )
-
-    def _show_badge(self, root: Any, area: Callable[[], Area] | None) -> None:
-        badge = self._window("badge")
-        self._cancel_badge_job()
-        self._badge_area = area or (lambda: None)
-        self._ticks = 0
-        badge.widgets["dot"].itemconfigure(badge.widgets["oval"], fill=_DOT)
-        self._dress_badge()
-        self.place_popup(root, "badge")
-        notices.tint_badge(badge, _FLASH_BG, _FLASH_FG)
-        badge.show(_BADGE_ALPHA)
-        self.keep_done_on_top()
-        badge.after(BADGE_FLASH_MS, lambda: notices.tint_badge(badge, _BG, _FG))
-        self._badge_job = badge.after(FOLLOW_MS, lambda: self._follow(root))
-
-    def _follow(self, root: Any) -> None:
-        self._badge_job = None
-        badge = self._wins.get("badge")
-        if badge is None or badge.top is None or self._badge_area is None:
-            return
-        try:
-            self._ticks += 1
-            if self._watch_title is not None and self._watch_title():  # it may have just opened
-                self._sync_game()
-            fill = _DOT_DIM if (self._ticks // 2) % 2 else _DOT
-            badge.widgets["dot"].itemconfigure(badge.widgets["oval"], fill=fill)
-            self.place_popup(root, "badge")
-            badge.raise_()
-            self.keep_done_on_top()
-        finally:
-            self._badge_job = badge.after(FOLLOW_MS, lambda: self._follow(root))
-
-    def _cancel_badge_job(self) -> None:
-        if self._badge_job is not None:
-            self._wins["badge"].after_cancel(self._badge_job)
-            self._badge_job = None
-
-    def _hide_badge(self, root: Any) -> None:
-        self._cancel_badge_job()
-        self._badge_area = None
-        if "badge" in self.drags:  # it stays up as a sample until drag mode ends
-            self._dress_badge()
-            self.place_popup(root, "badge")
-        elif "badge" in self._wins:
-            self._wins["badge"].hide()
 
     # --- UI thread: screenshot toast -------------------------------------------------------
 
@@ -630,8 +681,7 @@ class Indicator:
         label = toast.widgets["label"]
         label.configure(bg=_FLASH_BG, fg=_FLASH_FG)
         self.place_popup(root, "toast")
-        toast.show(_TOAST_ALPHA)
-        self.keep_done_on_top()
+        self.reveal(toast, _TOAST_ALPHA)
         self._toast_jobs = [
             toast.after(FLASH_MS, lambda: label.configure(bg=_BG, fg=_FG)),
             toast.after(TOAST_MS, self._hide_toast),
@@ -651,28 +701,21 @@ class Indicator:
     def _end_drag(self, root: Any) -> None:
         self._drag_mode.end(root)
 
-    def keep_done_on_top(self) -> None:
-        self._drag_mode.keep_done_on_top()
-
     def show_sample(self, root: Any, kind: str) -> None:
         if kind == "badge":
-            self._dress_badge()
-            self.place_popup(root, kind)
-            self._wins[kind].show(_BADGE_ALPHA)
+            self.bar.update(root)
         elif kind == "toast":
             notices.dress_toast(self._wins[kind], True)
             self.place_popup(root, kind)
-            self._wins[kind].show(_TOAST_ALPHA)
+            self._wins[kind].appear(_TOAST_ALPHA)
         else:
             self.chat_box.render_text(root)
-            self._wins[kind].show(_TEXT_ALPHA)
+            self._wins[kind].appear(_TEXT_ALPHA)
 
     def end_sample(self, root: Any, kind: str) -> None:
         """Back to how the pop-up looks outside drag mode, hidden unless something is up."""
         if kind == "badge":
-            self._dress_badge()
-            if self._badge_area is None:
-                self._wins[kind].hide()
+            self.bar.update(root)
         elif kind == "toast":
             notices.dress_toast(self._wins[kind], False)
             if not self._toast_visible:

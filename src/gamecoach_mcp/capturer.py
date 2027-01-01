@@ -55,6 +55,11 @@ class Capturer:
         return win.title if win is not None else None
 
     @property
+    def waiting(self) -> bool:
+        """True while nothing is captured because the window to capture is not open."""
+        return bool(self.cfg.window_title) and self._win is None
+
+    @property
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
