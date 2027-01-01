@@ -238,6 +238,34 @@ game, thresholds, voice and more. The standalone program reads it with `--config
 the MCP server reads `sidekick.toml` from the project folder automatically, or the file named by
 the `GAMECOACH_CONFIG` environment variable.
 
+### Drawing on the screen
+
+Ask "where exactly?" and the coach can circle it. `draw_on_screen` takes a list of shapes in the
+pixels of the last image the coach received (from `screenshot`, `wait_for_moment` or
+`recent_frames`), and draws them at the matching place on your screen:
+
+```json
+[{"type": "circle", "x": 840, "y": 410, "radius": 22, "label": "take this"},
+ {"type": "path", "points": [[640, 500], [760, 470], [820, 420]], "arrow": true, "color": "cyan"}]
+```
+
+Shapes are `box`, `circle`, `ellipse`, `arrow` and `path`, in yellow (default), cyan, magenta,
+green, red, orange or white, each with a dark edge. The tool also returns the coach's image with
+the shapes on it, so it can check its aim.
+
+The drawing is click-through, never takes focus, is hidden from screen captures and stays under
+the other pop-ups. It goes away after 20 seconds (3 to 180), when you ask, when watching stops, or
+when what is under it changes (you scroll or close the screen, or the window is resized,
+minimized or closed). It follows a window that moves. Notes:
+
+- The change check compares small copies of the screen about twice a second. It takes about a
+  second, and it misses very small scrolls. It works best on still screens such as menus, maps and
+  skill trees. The coach can turn it off for a moving scene (`keep_on_view_change`).
+- Switching to another window removes the drawing only if that window covers the marked area
+  (and not with `keep_on_view_change`).
+- Like the pop-ups, it needs Windows and a borderless or windowed game. Turn it off with
+  `drawing = false` under `[indicator]`.
+
 ## MCP tools
 
 | Tool | What it does |
@@ -259,6 +287,8 @@ the `GAMECOACH_CONFIG` environment variable.
 | `move_popups` | Starts drag mode, so the player can move and resize the pop-ups with the mouse. |
 | `finish_moving_popups` | Ends drag mode and keeps the places and sizes. |
 | `popup_layouts` | Lists the games with their own pop-up layout, forgets one, or uses the current one for new games. |
+| `draw_on_screen` | Draws boxes, circles, arrows and paths with short labels over the game, to point at things. See [Drawing on the screen](#drawing-on-the-screen). |
+| `clear_drawing` | Removes the drawing. |
 
 Prompt: `sidekick(window_title, game)` turns the connected model into the live sidekick.
 
@@ -272,7 +302,9 @@ ruff check .
 ## Privacy
 
 This project captures your screen. MCP captures go only to the MCP client you connect; sidekick
-frames go only to the model provider you configure. No captured image is written to disk. The
+frames go only to the model provider you configure. No captured image is written to disk. While a
+drawing is on screen, the server also looks at that area about twice a second to see whether it
+changed; those images stay in memory and are sent nowhere. The
 server writes after-game recaps (text only) in `summaries/`, and the pop-up places you chose in
 `.indicator_state.json`. The chat
 history (the text passed to `show_text`, both the coach's and yours) is kept in memory only, at most

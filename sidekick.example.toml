@@ -42,6 +42,7 @@ position = "top-center"             # top-left | top-center | top-right | bottom
 offset_percent = 0                  # 0 to 40: distance from the top/bottom edge, % of height
 volume = 0.3                        # shutter volume, 0 to 1
 text = true                         # text pop-up and chat history (show_text, show_chat)
+drawing = true                      # boxes and paths over the game (draw_on_screen)
 text_size = 20                      # 8 to 72: points on a 1080p screen; scales with resolution
 text_position = "bottom-center"     # same choices as position
 text_offset_percent = 18            # 0 to 40: raised to clear the game's HUD

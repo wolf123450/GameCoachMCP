@@ -123,6 +123,28 @@ use `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` so the model never sees t
   `interactive` flag decides the styles, so a later `show` cannot undo it mid-drag. When the badge
   is dropped, pop-ups that were stacked under it are saved where they are so they do not jump.
 
+### Drawing on the game (`draw_on_screen`)
+- **Coordinates**: the server records every image it returns from `screenshot`, `recent_frames`
+  and `wait_for_moment`: size, screen rectangle in physical pixels (the process is per-monitor DPI
+  aware) and window handle. Frames carry the rectangle they were grabbed from, so a window that
+  moved between capture and reply is still mapped correctly. Shapes are stored in screen pixels
+  relative to that rectangle; a moved window takes them along, a resized one rejects or removes
+  them, because the game lays its UI out again.
+- **Modules**: `shapes.py` is pure (validation, mapping, layout, change detection, the Pillow
+  preview); `annotate.py` holds the state and the watcher thread; `drawbox.py` is the only Tk part.
+  The window and the preview draw from the same layout.
+- **Window**: click-through, non-activating, color-keyed (`-transparentcolor`), only as large as
+  the shapes, excluded from capture, and restacked under our other windows. Tk does not smooth
+  canvas shapes, which keeps color-key edges clean; labels get a solid background for the same
+  reason.
+- **Stale shapes**: 320x180 grayscale fingerprints, compared by correlation (ignores brightness)
+  around each shape and over the whole view. Gone if the surroundings were replaced, or changed
+  while the rest changed somewhat too, or the whole view is different. Two looks in a row are
+  needed. The draw call itself first compares the model's image with the screen and refuses if
+  they no longer match. The watcher reuses a fresh frame from the sidekick when it covers the same
+  rectangle, and captures its own only otherwise. The thresholds are tuned on synthetic images,
+  not yet on real games.
+
 ### Config
 A TOML file: target window, persona, trigger thresholds, model, budget, output sinks. Later:
 per-game profiles (HUD regions, game-specific vocabulary).

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import os
 import threading
@@ -10,9 +11,13 @@ import time
 from pathlib import Path
 
 from mcp.server.mcpserver import Image, MCPServer
+from PIL import Image as PILImage
 
 from . import capture
 from .env import REPO_ROOT
+from .frames import Frame
+from .sidekick import shapes as drawing_shapes
+from .sidekick.annotate import Annotator, Shot, image_size
 from .sidekick.config import IndicatorConfig, SidekickConfig, load_config
 
 log = logging.getLogger("gamecoach.server")
@@ -63,6 +68,51 @@ def _cues():
         return _indicator
 
 
+_annotator = None  # Annotator, created on first use
+_annotator_lock = threading.Lock()
+
+
+def _annotate() -> Annotator:
+    global _annotator
+    with _annotator_lock:
+        if _annotator is None:
+            _annotator = Annotator(_cues, _fingerprint, _window_rect)
+        return _annotator
+
+
+def _window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
+    win = capture.window_info(hwnd)
+    return None if win is None else (win.left, win.top, win.width, win.height)
+
+
+def _fingerprint(area: tuple[int, int, int, int]) -> PILImage.Image:
+    """What that part of the screen looks like now: from the watcher's newest frame if it is
+    fresh and of the same rectangle, else from a small capture of its own."""
+    frame = _session.buffer.latest() if _session is not None and _session.running else None
+    if frame is None or frame.area != area or time.monotonic() - frame.t > 0.4:
+        region = dict(zip(("left", "top", "width", "height"), area, strict=True))
+        frame = capture.make_frame(region, max_width=640, quality=70)
+    with PILImage.open(io.BytesIO(frame.jpeg)) as image:
+        return drawing_shapes.fingerprint(image)
+
+
+def _remember(jpeg: bytes, area: dict | None, hwnd: int = 0) -> None:
+    """Note what the image about to be returned shows, for draw_on_screen."""
+    try:
+        width, height = image_size(jpeg)
+        rect = tuple(int(area[k]) for k in ("left", "top", "width", "height"))
+        _annotate().seen(Shot(jpeg, width, height, rect, hwnd))
+    except Exception:
+        log.warning("could not note what the image shows; drawing on it will not work",
+                    exc_info=True)
+
+
+def _remember_frame(frames: list[Frame]) -> None:
+    if frames and frames[-1].area is not None:
+        area = dict(zip(("left", "top", "width", "height"), frames[-1].area, strict=True))
+        _remember(frames[-1].jpeg, area, frames[-1].hwnd)
+
+
 def _for_game(cues) -> str:
     """Which game a change was remembered for, as the end of a tool's answer."""
     return f" This is remembered for {cues.game}." if cues.game else ""
@@ -99,10 +149,13 @@ def screenshot(monitor: int = 1, max_width: int = 1280, window_title: str | None
     """
     if window_title:
         data, win = capture.grab_window_with_info(window_title, max_width=max_width)
-        area, title = win.region, win.title
+        area, title, hwnd = win.region, win.title, win.hwnd
+        shown = area
     else:
         data, area = capture.grab_with_area(monitor=monitor, max_width=max_width)
-        title = None
+        title, hwnd = None, 0
+        shown = area or capture.list_monitors()[monitor]  # None: all monitors together
+    _remember(data, shown, hwnd)
     _cue("screenshot_taken", area, title)  # after the capture; returns without waiting
     return Image(data=data, format="jpeg")
 
@@ -138,6 +191,82 @@ def set_indicator_position(
     if which == "text" and not cues.cfg.text:
         msg += " The text pop-up is turned off in sidekick.toml."
     return msg
+
+
+@mcp.tool()
+async def draw_on_screen(
+    shapes: list[dict],
+    seconds: float = 20,
+    add: bool = False,
+    keep_on_view_change: bool = False,
+    preview: bool = True,
+) -> list:
+    """Draw boxes, circles, paths and arrows on top of the game to show the player exactly what
+    you mean, for example one node in a large skill tree, an item in a full inventory or a route
+    on a map. The drawing is click-through, and your own captures do not include it.
+
+    Coordinates are pixels of the image you most recently received from screenshot,
+    wait_for_moment or recent_frames (x to the right, y down, from its top left corner). Take a
+    screenshot first if you have none or the view may have changed. For small targets use a
+    screenshot with max_width 2560 or more.
+
+    shapes: a list of objects, each with "type" and:
+      box     "x1", "y1", "x2", "y2" (opposite corners)
+      circle  "x", "y" (centre), "radius"
+      ellipse "x", "y" (centre), "radius_x", "radius_y"
+      arrow   "from": [x, y], "to": [x, y] (the head is at "to")
+      path    "points": [[x, y], ...] joined in order; "arrow": true adds a head at the end
+    and optionally "label" (a few words, at most 60 characters) and "color": yellow (default),
+    cyan, magenta, green, red, orange or white.
+    Example: [{"type": "circle", "x": 840, "y": 410, "radius": 22, "label": "take this"},
+    {"type": "path", "points": [[640, 500], [760, 470], [820, 420]], "arrow": true}]
+
+    seconds: how long it stays, 3 to 180. A new call replaces the drawing; add=true keeps what is
+    up and adds to it. An empty list clears it. It is also removed when the view under it changes
+    (the player scrolls or closes the screen); set keep_on_view_change=true for scenes that move
+    all the time. It works best on a still screen.
+    preview: also return your image with the shapes drawn on it. Check that each one is on its
+    target, and call again with corrected coordinates if not."""
+    try:
+        return await asyncio.to_thread(_draw, shapes, seconds, add, keep_on_view_change, preview)
+    except ValueError as e:
+        return [f"Nothing drawn: {e}."]
+    except Exception:
+        log.warning("could not draw on the screen", exc_info=True)
+        return ["Nothing drawn: drawing failed; see the server log."]
+
+
+def _draw(specs: list, seconds: float, add: bool, keep: bool, preview: bool) -> list:
+    annotator = _annotate()
+    text, drawn = annotator.draw(specs, seconds, add, keep)
+    if not (preview and drawn):
+        return [text]
+    try:
+        image = drawing_shapes.render_preview(annotator.shot.jpeg, drawn)
+    except Exception:
+        log.warning("could not render the preview", exc_info=True)
+        return [f"{text} The preview could not be made."]
+    return [
+        f"{text} Below is your last image with the drawing on it: check the aim.",
+        Image(data=image, format="jpeg"),
+    ]
+
+
+@mcp.tool()
+def clear_drawing() -> str:
+    """Take your drawing (draw_on_screen) off the screen, when the player has found the thing or
+    asks you to remove it."""
+    return "Drawing cleared." if _clear_drawing() else "Nothing was drawn."
+
+
+def _clear_drawing() -> bool:
+    if _annotator is None:
+        return False
+    try:
+        return _annotator.clear()
+    except Exception:
+        log.warning("could not clear the drawing", exc_info=True)
+        return False
 
 
 @mcp.tool()
@@ -356,6 +485,7 @@ async def _end_watching(session) -> dict:
     finally:
         if not session.running:
             _cue("hide_watching")
+            _clear_drawing()
 
 
 @mcp.tool()
@@ -383,6 +513,7 @@ async def wait_for_moment(timeout_seconds: float | None = None) -> list:
         f"{why} {len(moment.frames)} frames over {span:.1f}s, oldest first; the last one is "
         f"from {age:.1f}s ago. Call say with one line, or nothing to skip, then wait again."
     )
+    _remember_frame(moment.frames)
     return [header, *(Image(data=f.jpeg, format="jpeg") for f in moment.frames)]
 
 
@@ -403,6 +534,7 @@ def recent_frames(seconds: float = 5.0, count: int = 4) -> list:
     if not session.running:
         return ["Not watching; call start_watching first (or use screenshot)."]
     frames = session.recent(seconds, count)
+    _remember_frame(frames)
     images = [Image(data=f.jpeg, format="jpeg") for f in frames]
     return [f"{len(frames)} frames, oldest first.", *images]
 

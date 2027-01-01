@@ -6,6 +6,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 
 from . import capture
 from .buffer import FrameBuffer
@@ -128,6 +129,8 @@ class Capturer:
             self._area = None
             return
         frame = capture.make_frame(region, self.cfg.max_width, self.cfg.jpeg_quality, sct=sct)
+        if self._win is not None:
+            frame = replace(frame, hwnd=self._win.hwnd)
         name = self._win.title if self._win is not None else "primary monitor"
         if region is None:
             self._status = f"capturing primary monitor {frame.width}x{frame.height}"

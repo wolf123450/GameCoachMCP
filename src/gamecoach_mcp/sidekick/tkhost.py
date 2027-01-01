@@ -205,6 +205,19 @@ class TkHost:
             self._windows.remove(win)
         win.destroy()
 
+    def raise_beneath(self, win: ClickThroughWindow) -> None:
+        """Bring `win` to the front of the screen but behind all our other windows (on the UI
+        thread). The others are stacked first, small buttons on top, so none is ever covered."""
+        buttons = ("GameCoach done", "GameCoach close", "GameCoach history")
+        others = sorted(
+            (w for w in self._windows if w is not win), key=lambda w: w.name not in buttons
+        )
+        above = None
+        for other in others:
+            other.raise_(under=above)
+            above = other
+        win.raise_(under=above)
+
     def shutdown(self) -> None:
         with self._lock:
             if not self._closed:
@@ -278,6 +291,7 @@ class ClickThroughWindow:
     """A borderless, topmost window, click-through unless given mouse handlers. UI thread only."""
 
     def __init__(self, root: Any, title: str, bg: str, exclude_from_capture: bool) -> None:
+        self.name = title
         self.hwnd = 0
         self.rect = (0, 0, 0, 0)  # x, y, width, height as last placed
         self.interactive = False

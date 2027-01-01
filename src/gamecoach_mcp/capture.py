@@ -180,7 +180,7 @@ IGNORED_TITLES = frozenset({
     "Program Manager", "NVIDIA GeForce Overlay",
     "GameCoach overlay", "GameCoach badge", "GameCoach toast", "GameCoach text",
     "GameCoach done", "GameCoach close", "GameCoach history", "GameCoach chat",
-    "GameCoach host",
+    "GameCoach host", "GameCoach drawing",
 })
 """Desktop/system overlay windows that are never the game."""
 
@@ -271,7 +271,10 @@ def make_frame(region: dict | None, max_width: int, quality: int, sct=None) -> F
             sct.close()
     img = _downscale(img, max_width)
     thumb = img.convert("L").resize(THUMB_SIZE, PILImage.Resampling.BILINEAR)
-    return Frame(t=t, jpeg=_jpeg(img, quality), width=img.width, height=img.height, thumb=thumb)
+    area = tuple(int(region[k]) for k in ("left", "top", "width", "height"))
+    return Frame(
+        t=t, jpeg=_jpeg(img, quality), width=img.width, height=img.height, thumb=thumb, area=area
+    )
 
 
 def grab(monitor: int = 1, max_width: int = 1280, quality: int = 80) -> bytes:

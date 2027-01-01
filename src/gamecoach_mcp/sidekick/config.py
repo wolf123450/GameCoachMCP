@@ -182,6 +182,8 @@ class IndicatorConfig:
     """Shutter volume, 0 (silent) to 1."""
     text: bool = True
     """On-screen text pop-up for the show_text tool."""
+    drawing: bool = True
+    """Boxes, circles and paths over the game, for the draw_on_screen tool."""
     text_size: float = 20
     """Font size of the text pop-up, in points on a 1080-line screen; it grows with the captured
     height, so it stays readable at 4K."""
@@ -191,7 +193,7 @@ class IndicatorConfig:
     """Its extra distance from the edge, in percent of the height (clears a game HUD)."""
 
     def __post_init__(self) -> None:
-        for name in ("sound", "flash", "badge", "text"):
+        for name in ("sound", "flash", "badge", "text", "drawing"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"[indicator] {name} must be true or false")  # noqa: TRY004
         volume = self.volume

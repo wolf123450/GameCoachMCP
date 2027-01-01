@@ -9,7 +9,7 @@ import time
 from types import SimpleNamespace
 from typing import ClassVar
 
-from gamecoach_mcp.sidekick import chatbox, drag, notices, overlay, tkhost
+from gamecoach_mcp.sidekick import chatbox, drag, drawbox, notices, overlay, tkhost
 
 
 class FakeWidget:
@@ -57,6 +57,9 @@ class FakeWidget:
     def configure(self, **kw):
         self.window._check_thread()
         self.opts.update(kw)
+
+    def create_polygon(self, *coords, **kw):
+        return self._create("polygon", coords, kw)
 
     def _create(self, shape, coords, kw):
         self.window._check_thread()
@@ -270,7 +273,7 @@ def install(monkeypatch) -> dict[str, list]:
     fake = SimpleNamespace(
         Tk=FakeTk, Toplevel=FakeWindow, Label=FakeWidget, Frame=FakeWidget, Canvas=FakeWidget
     )
-    for module in (tkhost, overlay, notices, drag, chatbox):
+    for module in (tkhost, overlay, notices, drag, chatbox, drawbox):
         monkeypatch.setattr(module, "tk", fake)
 
     def exclude(hwnd):

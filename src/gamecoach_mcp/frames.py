@@ -20,3 +20,7 @@ class Frame:
     height: int
     thumb: PILImage.Image
     """Grayscale ("L" mode) image of size THUMB_SIZE."""
+    area: tuple[int, int, int, int] | None = None
+    """The screen rectangle grabbed (left, top, width, height), if known."""
+    hwnd: int = 0
+    """The captured window; 0 for a monitor."""

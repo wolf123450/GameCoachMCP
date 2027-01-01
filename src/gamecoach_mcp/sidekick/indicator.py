@@ -36,6 +36,7 @@ from .config import (
 )
 from .drag import Draggable
 from .dragmode import DragMode
+from .drawbox import DrawBox
 from .gamelayouts import FindGame, GameLayouts
 from .layout import SCALED, Layout, Size
 from .placement import (
@@ -48,6 +49,7 @@ from .placement import (
     corner,
     locate,
 )
+from .shapes import Shape
 
 __all__ = ["Indicator", "corner"]
 
@@ -111,6 +113,7 @@ class Indicator:
         self._chat_lock = threading.Lock()  # so messages reach the screen in the order kept
         self.chat_box = ChatBox(self, self.chat)
         self._drag_mode = DragMode(self)
+        self._draw_box = DrawBox(self)
         self._forget_windows()
 
     def _forget_windows(self) -> None:
@@ -125,6 +128,7 @@ class Indicator:
         self._toast_visible = False
         self.chat_box.forget()
         self._drag_mode.forget()
+        self._draw_box.forget()
         self.pending: dict[str, Size] = {}
         """Sizes being pulled at this moment; they win over the remembered ones."""
 
@@ -288,6 +292,25 @@ class Indicator:
     @property
     def history_open(self) -> bool:
         return self.chat_box.history_open
+
+    def show_drawing(self, drawn: list[Shape], area: Rect, seconds: float) -> bool:
+        """Draw over the screen rectangle `area` (shapes in pixels relative to it) for
+        `seconds`, replacing what was drawn. False if drawing is off or unsupported."""
+        if not self.supported or not self.cfg.drawing:
+            return False
+        self._post(
+            lambda root: self._draw_box.show(root, drawn, area, seconds), "draw on the screen"
+        )
+        return True
+
+    def move_drawing(self, area: Rect) -> None:
+        """What was drawn on is now at `area` (same size)."""
+        if self._host is not None:
+            self._post(lambda root: self._draw_box.move(root, area), "move the drawing")
+
+    def hide_drawing(self) -> None:
+        if self._host is not None:
+            self._post(self._draw_box.hide, "clear the drawing")
 
     def start_drag(self) -> tuple[str, ...]:
         """Let the player drag the pop-ups. Returns the ones offered (empty: none to move)."""
@@ -458,7 +481,11 @@ class Indicator:
     _build_toast = staticmethod(notices.build_toast)
     _build_done = staticmethod(notices.build_done)
 
-    # What the ChatBox and DragMode need from here.
+    def stack_below_popups(self, win: tkhost.ClickThroughWindow) -> None:
+        """Bring the drawing to the front, but behind every other window of ours."""
+        self._host.raise_beneath(win)
+
+    # What the ChatBox, DragMode and DrawBox need from here.
 
     window = _window
 
